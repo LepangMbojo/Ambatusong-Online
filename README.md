@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # AmbaTuSong-Rhythm-game-dengan-lagu-lagu-daerah-dan-pop
 
 ## Anggota Kelompok:
@@ -44,3 +45,6 @@ javac -d bin -cp "lib/*" src/*.java
 
 ini compile
 java -cp "bin;lib/*" Main
+=======
+# Ambatusong-Online
+>>>>>>> 88350bcccf33881c0be6f06c2940e809427e71ca
