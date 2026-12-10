@@ -1,5 +1,4 @@
-<<<<<<< HEAD
-# AmbaTuSong-Rhythm-game-dengan-lagu-lagu-daerah-dan-pop
+# AmbaTuSong Online — Rhythm Game 2D & 1v1 Guitar Battle
 
 ## Anggota Kelompok:
 1. M.Khalid Al Rejeki (F1D02310122)
@@ -40,11 +39,13 @@ Rhythm Game "Ambatusong" adalah sebuah game ritme (rhythm game) 2D yang dikemban
 
 - Score = Base Score × Multiplier
 
-ini run
-javac -d bin -cp "lib/*" src/*.java
+## Cara Compile & Run (Windows PowerShell)
+Compile:
+```powershell
+javac -encoding UTF-8 -d bin -cp "lib/*" "@sources.txt"
+```
 
-ini compile
+Run:
+```powershell
 java -cp "bin;lib/*" Main
-=======
-# Ambatusong-Online
->>>>>>> 88350bcccf33881c0be6f06c2940e809427e71ca
+```

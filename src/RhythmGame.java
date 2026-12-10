@@ -1,51 +1,55 @@
 import com.google.gson.Gson;
-import javax.sound.sampled.*;
-import javax.swing.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import javax.sound.sampled.*;
+import javax.swing.*;
 
 public class RhythmGame extends JPanel implements Runnable {
-
-    private final int WIDTH = 1000, HEIGHT = 600, NOTE_WIDTH = 60, HIT_Y = HEIGHT - 90;
-    private final Color[] LANE_COLORS = { Color.RED, Color.CYAN, Color.GREEN, Color.YELLOW, Color.MAGENTA };
 
     private GameEngine engine;
     private InputController input;
     private Image backgroundImage;
-    private Thread gameThread;
+    private volatile Thread gameThread;
 
-    private long introStartTime = 0;
-    private boolean engineStarted = false;
+    private final HighwayRenderer highway = new HighwayRenderer();
+
+    private long introStartTimeMs = 0L;
+    private volatile boolean engineStarted = false;
+
+    public RhythmGame() {
+        setPreferredSize(new Dimension(1280, 720));
+        setBackground(DarkStageTheme.BG_BOT);
+        setFocusable(true);
+        engine = new GameEngine();
+    }
 
     public void start(String beatmapPath) {
-        if (engine != null) {
-            engine.stop();
-            engine = null;
-        }
-
-        if (gameThread != null) {
-
-            Thread oldThread = gameThread;
-            gameThread = null;
-            oldThread.interrupt();
-        }
+        stopGame();
 
         engine = new GameEngine();
+        highway.reset();
+
         try {
-            engine.loadBeatmap(beatmapPath);
+            engine.loadBeatmap(beatmapPath, true);
+            backgroundImage = DarkStageTheme.getGarageBandArt();
 
-            if (engine.getBackgroundPath() != null) {
-                backgroundImage = Toolkit.getDefaultToolkit().createImage(engine.getBackgroundPath());
-            } else {
-                backgroundImage = null;
-            }
+            engine.setJudgementCallback((lane, judgement) -> {
+                if (judgement == Judgement.MISS) {
+                    highway.triggerCallout("MISS", DarkStageTheme.RED_TEXT);
+                } else {
+                    Color rim = DarkStageTheme.FRET_RIM[Math.max(0, lane) % DarkStageTheme.FRET_RIM.length];
+                    highway.triggerHitEffect(lane, engine.getLanes(), judgement.name(), rim);
+                }
+            });
 
-            for (KeyListener k : getKeyListeners())
+            for (KeyListener k : getKeyListeners()) {
                 removeKeyListener(k);
+            }
 
             input = new InputController(engine, engine.getLanes());
             addKeyListener(input);
@@ -61,105 +65,257 @@ public class RhythmGame extends JPanel implements Runnable {
             });
 
             engineStarted = false;
+            introStartTimeMs = System.currentTimeMillis();
 
-            introStartTime = 0;
-
-            gameThread = new Thread(this);
+            gameThread = new Thread(this, "RhythmGame-Loop");
+            gameThread.setDaemon(true);
             gameThread.start();
 
-            this.requestFocusInWindow();
+            requestFocusInWindow();
 
         } catch (Exception e) {
             e.printStackTrace();
-            JOptionPane.showMessageDialog(this, "Error: " + e.getMessage());
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Gagal memuat lagu:\n" + e.getMessage(),
+                    "Beatmap Error",
+                    JOptionPane.ERROR_MESSAGE
+            );
             Main.showCard("SONG_SELECT");
         }
     }
 
     public void stopGame() {
-
         Thread moribund = gameThread;
         gameThread = null;
         if (moribund != null) {
             moribund.interrupt();
         }
-
         if (engine != null) {
             engine.stop();
         }
-
         engineStarted = false;
     }
 
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-        Graphics2D g2 = (Graphics2D) g;
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        Graphics2D g2 = (Graphics2D) g.create();
+        DarkStageTheme.enableQuality(g2);
 
         int w = getWidth();
         int h = getHeight();
 
-        if (backgroundImage != null) {
-            g2.drawImage(backgroundImage, 0, 0, w, h, this);
-            g2.setColor(new Color(0, 0, 0, 150));
-            g2.fillRect(0, 0, w, h);
-        }
+        DarkStageTheme.paintStageBackground(g2, w, h, backgroundImage, 0.26f);
 
-        if (engine == null)
+        if (engine == null) {
+            g2.dispose();
             return;
-
-        drawLanes(g2);
-
-        if (engineStarted) {
-            drawNotes(g2);
         }
 
-        drawUI(g2);
+        double introElapsed = (System.currentTimeMillis() - introStartTimeMs) / 1000.0;
+        double renderTime = engineStarted
+                ? engine.getAudioTime()
+                : (introElapsed - 3.0);
 
-        double time = (System.currentTimeMillis() - introStartTime) / 1000.0;
+        int lanes = engine.getLanes();
+        int topY = Math.max(72, (int) (h * 0.13));
+        int botY = h - Math.max(64, (int) (h * 0.11));
+        int botW = Math.min((int) (w * 0.44), lanes == 5 ? 460 : 400);
 
-        if (time < 3.0) {
-            String text = "";
-            Color textColor = Color.WHITE;
-            if (time >= 0.0 && time < 1.0) {
-                text = "AMBA";
-                textColor = Color.CYAN;
-            } else if (time >= 1.0 && time < 2.0) {
-                text = "TU";
-                textColor = Color.YELLOW;
-            } else if (time >= 2.0 && time < 3.0) {
-                text = "SONG";
-                textColor = Color.MAGENTA;
+        boolean[] held = new boolean[lanes];
+        if (input != null) {
+            for (int i = 0; i < lanes; i++) {
+                held[i] = input.isLanePressed(i);
+            }
+        }
+
+        String[] keyLabels = Session.getKeyLabels(lanes);
+
+        highway.render(
+                g2,
+                w / 2,
+                botW,
+                topY,
+                botY,
+                lanes,
+                DarkStageTheme.BLUE_BORDER,
+                held,
+                keyLabels,
+                engine.getNotes(),
+                renderTime,
+                engine.getApproachTime()
+        );
+
+        drawSoloHUD(g2, w, h, renderTime);
+
+        if (!engineStarted && introElapsed < 3.0) {
+            drawCountdownOverlay(g2, w, h, introElapsed);
+        }
+
+        g2.dispose();
+    }
+
+    private void drawSoloHUD(Graphics2D g2, int w, int h, double renderTime) {
+        ScoreManager sm = engine.getScoreManager();
+
+        double duration = Math.max(1.0, engine.getDurationSeconds());
+        double clampedTime = Math.max(0.0, Math.min(duration, renderTime));
+        int progW = (int) ((clampedTime / duration) * w);
+
+        g2.setColor(new Color(0x1A, 0x1E, 0x28));
+        g2.fillRect(0, 0, w, 6);
+        g2.setColor(DarkStageTheme.BLUE_BORDER);
+        g2.fillRect(0, 0, progW, 6);
+
+        String title = engine.getSongTitle();
+        String timeInfo = formatTime(clampedTime) + " / " + formatTime(duration);
+        g2.setFont(DarkStageTheme.FONT_BODY_BOLD);
+        g2.setColor(DarkStageTheme.TEXT_MAIN);
+        DarkStageTheme.drawCenteredString(g2, title, 0, 32, w);
+
+        g2.setFont(DarkStageTheme.FONT_MONO_SM);
+        g2.setColor(DarkStageTheme.TEXT_MUTED);
+        DarkStageTheme.drawCenteredString(g2, timeInfo + "   •   [ESC] SETLIST", 0, 50, w);
+
+        int cardW = 220;
+        int cardH = 112;
+        DarkStageTheme.drawPlaque(
+                g2, 24, 24, cardW, cardH, 9,
+                DarkStageTheme.BLUE_FILL, DarkStageTheme.BLUE_BORDER, true
+        );
+
+        g2.setFont(DarkStageTheme.FONT_MONO_SM);
+        g2.setColor(DarkStageTheme.BLUE_TEXT);
+        g2.drawString("STAGE SCORE", 40, 46);
+
+        g2.setFont(DarkStageTheme.FONT_SCORE_XL);
+        g2.setColor(DarkStageTheme.TEXT_MAIN);
+        g2.drawString(String.format("%,d", sm.getScore()), 40, 80);
+
+        g2.setFont(DarkStageTheme.FONT_MONO_SM);
+        g2.setColor(DarkStageTheme.TEXT_SUB);
+        g2.drawString(
+                String.format("ACC %.1f%%  •  RANK %s", sm.getAccuracy(), sm.computeGrade()),
+                40, 106
+        );
+
+        DarkStageTheme.drawPlaque(
+                g2, 24, 148, cardW, 38, 6,
+                DarkStageTheme.CARD_BG, DarkStageTheme.CARD_BORDER, false
+        );
+        g2.setFont(DarkStageTheme.FONT_MONO_SM);
+        g2.setColor(DarkStageTheme.BLUE_TEXT);
+        g2.drawString("P:" + sm.getPerfectCount(), 38, 172);
+        g2.setColor(DarkStageTheme.GREEN_TEXT);
+        g2.drawString("G:" + sm.getGoodCount(), 104, 172);
+        g2.setColor(DarkStageTheme.RED_TEXT);
+        g2.drawString("M:" + sm.getMissCount(), 170, 172);
+
+        int rx = w - cardW - 24;
+        int mult = sm.getMultiplier();
+        Color rightFill = mult >= 4 ? DarkStageTheme.BLUE_FILL : DarkStageTheme.CARD_BG;
+        Color rightBorder = mult >= 2 ? DarkStageTheme.BLUE_BORDER : DarkStageTheme.CARD_BORDER;
+
+        DarkStageTheme.drawPlaque(
+                g2, rx, 24, cardW, cardH, 9,
+                rightFill, rightBorder, true
+        );
+
+        g2.setFont(new Font("SansSerif", Font.BOLD, 28));
+        g2.setColor(DarkStageTheme.BLUE_TEXT);
+        String multStr = mult + "X STREAK";
+        FontMetrics fmM = g2.getFontMetrics();
+        g2.drawString(multStr, rx + cardW - 18 - fmM.stringWidth(multStr), 56);
+
+        g2.setFont(DarkStageTheme.FONT_MONO_LG);
+        g2.setColor(DarkStageTheme.TEXT_MAIN);
+        String comboStr = sm.getCombo() + " COMBO";
+        FontMetrics fmC = g2.getFontMetrics();
+        g2.drawString(comboStr, rx + cardW - 18 - fmC.stringWidth(comboStr), 88);
+
+        int barX = rx + 18;
+        int barW = cardW - 36;
+        int barY = 104;
+        g2.setColor(new Color(0x0E, 0x10, 0x15));
+        g2.fillRect(barX, barY, barW, 8);
+        double subProg = mult >= 4 ? 1.0 : (sm.getCombo() % 10) / 10.0;
+        g2.setColor(DarkStageTheme.BLUE_BORDER);
+        g2.fillRect(barX, barY, (int) (barW * subProg), 8);
+    }
+
+    private void drawCountdownOverlay(Graphics2D g2, int w, int h, double elapsed) {
+        int num = 3 - (int) elapsed;
+        String label = num > 0 ? String.valueOf(num) : "ROCK!";
+
+        int boxW = 170;
+        int boxH = 88;
+        int bx = (w - boxW) / 2;
+        int by = h / 2 - 70;
+
+        DarkStageTheme.drawPlaque(
+                g2, bx, by, boxW, boxH, 10,
+                new Color(18, 22, 30, 230), DarkStageTheme.BLUE_BORDER, true
+        );
+
+        g2.setFont(new Font("Monospaced", Font.BOLD, 48));
+        g2.setColor(DarkStageTheme.TEXT_MAIN);
+        DarkStageTheme.drawCenteredString(g2, label, bx, by + 60, boxW);
+    }
+
+    private static String formatTime(double sec) {
+        int total = Math.max(0, (int) sec);
+        return String.format("%d:%02d", total / 60, total % 60);
+    }
+
+    @Override
+    public void run() {
+        boolean soundIntroPlayed = false;
+
+        while (Thread.currentThread() == gameThread) {
+            double elapsed = (System.currentTimeMillis() - introStartTimeMs) / 1000.0;
+
+            if (!soundIntroPlayed) {
+                SFXManager.play("start");
+                soundIntroPlayed = true;
             }
 
-            if (!text.isEmpty()) {
-                g2.setFont(new Font("Arial", Font.BOLD, 150));
-                FontMetrics fm = g2.getFontMetrics();
-                int textW = fm.stringWidth(text);
-                int textH = fm.getAscent();
+            if (elapsed >= 3.0 && !engineStarted) {
+                if (engine != null) {
+                    engine.start();
+                }
+                engineStarted = true;
+            }
 
-                int x = (w - textW) / 2;
-                int y = (h + textH) / 2 - 20;
+            if (engine != null && engineStarted) {
+                engine.update();
+                if (engine.isFinished()) {
+                    break;
+                }
+            }
 
-                g2.setColor(Color.BLACK);
-                g2.drawString(text, x + 5, y + 5);
-                g2.setColor(textColor);
-                g2.drawString(text, x, y);
+            repaint();
+
+            try {
+                Thread.sleep(8);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                break;
             }
         }
     }
 
-    // ==========================================
-    // SFX MANAGER
-    // ==========================================
     static class SFXManager {
 
         private static final Map<String, List<Clip>> soundPools = new HashMap<>();
         private static final int POOL_SIZE = 4;
+        private static volatile boolean initialized = false;
 
-        public static void loadSounds() {
-
+        public static synchronized void loadSounds() {
+            if (initialized) {
+                return;
+            }
+            initialized = true;
             load("normal", "sfx/soft-hitnormal.wav");
             load("clap", "sfx/soft-hitclap.wav");
             load("finish", "sfx/soft-hitfinish.wav");
@@ -168,17 +324,14 @@ public class RhythmGame extends JPanel implements Runnable {
         }
 
         private static void load(String name, String path) {
-            try {
-                File f = new File(path);
-                if (!f.exists())
-                    return;
-
-                AudioInputStream ais = AudioSystem.getAudioInputStream(f);
+            File f = new File(path);
+            if (!f.exists()) {
+                return;
+            }
+            try (AudioInputStream ais = AudioSystem.getAudioInputStream(f)) {
                 AudioFormat format = ais.getFormat();
-
                 DataLine.Info info = new DataLine.Info(Clip.class, format);
-                byte[] audioBytes = new byte[(int) (ais.getFrameLength() * format.getFrameSize())];
-                ais.read(audioBytes);
+                byte[] audioBytes = ais.readAllBytes();
 
                 List<Clip> pool = new ArrayList<>();
                 for (int i = 0; i < POOL_SIZE; i++) {
@@ -187,7 +340,6 @@ public class RhythmGame extends JPanel implements Runnable {
                     pool.add(clip);
                 }
                 soundPools.put(name, pool);
-
             } catch (Exception e) {
                 System.err.println("Error loading SFX " + name + ": " + e.getMessage());
             }
@@ -195,8 +347,7 @@ public class RhythmGame extends JPanel implements Runnable {
 
         public static void play(String name) {
             List<Clip> pool = soundPools.get(name);
-            if (pool != null) {
-
+            if (pool != null && !pool.isEmpty()) {
                 for (Clip c : pool) {
                     if (!c.isRunning()) {
                         c.setFramePosition(0);
@@ -204,7 +355,6 @@ public class RhythmGame extends JPanel implements Runnable {
                         return;
                     }
                 }
-
                 Clip c = pool.get(0);
                 c.stop();
                 c.setFramePosition(0);
@@ -212,15 +362,18 @@ public class RhythmGame extends JPanel implements Runnable {
             }
         }
     }
-    // ==========================================
-    // MODEL
-    // ==========================================
 
-    enum Judgement {
-        PERFECT(300, 0.05), GOOD(100, 0.12), MISS(0, 0.5);
+    public interface JudgementCallback {
+        void onJudgement(int lane, Judgement judgement);
+    }
 
-        final int score;
-        final double window;
+    public enum Judgement {
+        PERFECT(300, 0.06),
+        GOOD(100, 0.135),
+        MISS(0, 0.28);
+
+        public final int score;
+        public final double window;
 
         Judgement(int score, double window) {
             this.score = score;
@@ -228,27 +381,27 @@ public class RhythmGame extends JPanel implements Runnable {
         }
     }
 
-    static class BeatmapData {
-        String title;
-        String audioFile;
-        String background;
-        int lanes = 4;
-        double approachTime = 2.0;
-        List<NoteJSON> notes;
+    public static class BeatmapData {
+        public String title;
+        public String audioFile;
+        public String background;
+        public int lanes = 4;
+        public double approachTime = 1.6;
+        public List<NoteJSON> notes;
     }
 
-    static class NoteJSON {
-        double time;
-        int lane;
-        String type;
-        double length;
+    public static class NoteJSON {
+        public double time;
+        public int lane;
+        public String type;
+        public double length;
     }
 
-    abstract static class Note {
+    public abstract static class Note {
         protected final int lane;
         protected final double time;
-        protected boolean isHit = false;
-        protected boolean isMissed = false;
+        protected volatile boolean isHit = false;
+        protected volatile boolean isMissed = false;
         protected boolean soundEnabled = true;
 
         public Note(int lane, double time) {
@@ -259,7 +412,7 @@ public class RhythmGame extends JPanel implements Runnable {
         public int getLane() {
             return lane;
         }
-        
+
         public double getTime() {
             return time;
         }
@@ -276,6 +429,22 @@ public class RhythmGame extends JPanel implements Runnable {
             return isMissed;
         }
 
+        public void markHitExternally() {
+            this.isHit = true;
+            this.isMissed = false;
+            if (this instanceof HoldNote) {
+                ((HoldNote) this).completed = true;
+                ((HoldNote) this).isHolding = false;
+            }
+        }
+
+        public void markMissedExternally() {
+            this.isMissed = true;
+            if (this instanceof HoldNote) {
+                ((HoldNote) this).isHolding = false;
+            }
+        }
+
         public abstract void update(double currentTime, ScoreManager scoreManager);
 
         public abstract void onKeyPressed(double diff, ScoreManager scoreManager);
@@ -283,17 +452,16 @@ public class RhythmGame extends JPanel implements Runnable {
         public abstract void onKeyReleased(double currentTime, ScoreManager scoreManager);
     }
 
-    static class TapNote extends Note {
+    public static class TapNote extends Note {
         public TapNote(int lane, double time) {
             super(lane, time);
         }
 
         @Override
         public void update(double currentTime, ScoreManager sm) {
-            if (!isHit && !isMissed && currentTime > time + Judgement.MISS.window) {
+            if (!isHit && !isMissed && currentTime > time + Judgement.GOOD.window + 0.05) {
                 isMissed = true;
-                sm.addScore(Judgement.MISS);
-
+                sm.addScore(lane, Judgement.MISS);
                 if (soundEnabled) {
                     SFXManager.play("failed");
                 }
@@ -303,15 +471,19 @@ public class RhythmGame extends JPanel implements Runnable {
         @Override
         public void onKeyPressed(double diff, ScoreManager sm) {
             double abs = Math.abs(diff);
-
             if (abs <= Judgement.PERFECT.window) {
                 isHit = true;
-                sm.addScore(Judgement.PERFECT);
+                sm.addScore(lane, Judgement.PERFECT);
             } else if (abs <= Judgement.GOOD.window) {
                 isHit = true;
-                sm.addScore(Judgement.GOOD);
+                sm.addScore(lane, Judgement.GOOD);
             } else if (abs <= Judgement.MISS.window) {
-                isHit = true;
+
+                isMissed = true;
+                sm.addScore(lane, Judgement.MISS);
+                if (soundEnabled) {
+                    SFXManager.play("failed");
+                }
             }
         }
 
@@ -320,14 +492,16 @@ public class RhythmGame extends JPanel implements Runnable {
         }
     }
 
-    static class HoldNote extends Note {
+    public static class HoldNote extends Note {
         private final double length;
-        public boolean isHolding = false;
-        public boolean completed = false;
+        public volatile boolean isHolding = false;
+        public volatile boolean completed = false;
+        private boolean headScored = false;
+        private double lastTickTime = 0.0;
 
         public HoldNote(int lane, double time, double length) {
             super(lane, time);
-            this.length = length;
+            this.length = Math.max(0.05, length);
         }
 
         public double getLength() {
@@ -336,10 +510,29 @@ public class RhythmGame extends JPanel implements Runnable {
 
         @Override
         public void update(double currentTime, ScoreManager sm) {
-            if (!isHolding && !isHit && !isMissed && currentTime > time + Judgement.MISS.window) {
-                isMissed = true;
-                sm.addScore(Judgement.MISS);
+            if (completed || isMissed) {
+                return;
+            }
 
+            if (isHolding) {
+
+                if (currentTime - lastTickTime >= 0.10 && currentTime <= time + length) {
+                    lastTickTime = currentTime;
+                    sm.addHoldTick(25);
+                }
+
+                if (currentTime >= time + length - 0.08) {
+                    completed = true;
+                    isHit = true;
+                    isHolding = false;
+                    sm.addScore(lane, Judgement.PERFECT);
+                    if (soundEnabled) {
+                        SFXManager.play("finish");
+                    }
+                }
+            } else if (!isHit && currentTime > time + Judgement.GOOD.window + 0.06) {
+                isMissed = true;
+                sm.addScore(lane, Judgement.MISS);
                 if (soundEnabled) {
                     SFXManager.play("failed");
                 }
@@ -348,48 +541,49 @@ public class RhythmGame extends JPanel implements Runnable {
 
         @Override
         public void onKeyPressed(double diff, ScoreManager sm) {
-            if (Math.abs(diff) <= Judgement.MISS.window) {
+            double abs = Math.abs(diff);
+            if (abs <= Judgement.MISS.window) {
                 isHolding = true;
+                lastTickTime = time;
+                if (!headScored) {
+                    headScored = true;
+                    Judgement headJ = abs <= Judgement.PERFECT.window ? Judgement.PERFECT : Judgement.GOOD;
+                    sm.addScore(lane, headJ);
+                }
             }
         }
 
         @Override
         public void onKeyReleased(double currentTime, ScoreManager sm) {
-            if (isHolding) {
-                if (currentTime >= time + length - 0.2) {
+            if (isHolding && !completed && !isMissed) {
+                if (currentTime >= time + length - 0.20) {
                     completed = true;
                     isHit = true;
-                    sm.addScore(Judgement.PERFECT);
-
+                    sm.addScore(lane, Judgement.PERFECT);
                     if (soundEnabled) {
                         SFXManager.play("finish");
                     }
-
                 } else {
                     isMissed = true;
-                    sm.addScore(Judgement.MISS);
-
+                    sm.addScore(lane, Judgement.MISS);
                     if (soundEnabled) {
                         SFXManager.play("failed");
                     }
                 }
-
                 isHolding = false;
             }
         }
     }
 
-    // ==========================================
-    // CONTROLLER
-    // ==========================================
-
-    static class AudioController {
+    public static class AudioController {
         private Clip clip;
 
         public void load(String path) throws Exception {
+            close();
             File audioFile = new File(path);
-            if (!audioFile.exists())
-                throw new FileNotFoundException("Audio not found: " + path);
+            if (!audioFile.exists()) {
+                throw new FileNotFoundException("Audio tidak ditemukan: " + path);
+            }
             AudioInputStream ais = AudioSystem.getAudioInputStream(audioFile);
             clip = AudioSystem.getClip();
             clip.open(ais);
@@ -403,12 +597,21 @@ public class RhythmGame extends JPanel implements Runnable {
         }
 
         public void stop() {
-            if (clip != null)
+            if (clip != null && clip.isRunning()) {
                 clip.stop();
+            }
         }
 
         public double getPosition() {
-            return (clip == null) ? 0 : clip.getMicrosecondPosition() / 1_000_000.0;
+            return (clip == null) ? 0.0 : clip.getMicrosecondPosition() / 1_000_000.0;
+        }
+
+        public double getDurationSeconds() {
+            return (clip == null) ? 0.0 : clip.getMicrosecondLength() / 1_000_000.0;
+        }
+
+        public boolean isLoaded() {
+            return clip != null && clip.isOpen();
         }
 
         public boolean isPlaying() {
@@ -416,47 +619,117 @@ public class RhythmGame extends JPanel implements Runnable {
         }
 
         public void close() {
-
             if (clip != null) {
-
-                if (clip.isRunning()) {
-                    clip.stop();
+                try {
+                    if (clip.isRunning()) {
+                        clip.stop();
+                    }
+                    clip.flush();
+                    clip.close();
+                } catch (Exception ignored) {
+                } finally {
+                    clip = null;
                 }
-
-                // 2. Bersihkan buffer data yang mungkin tersisa
-                clip.flush();
-
-                // 3. Tutup jalur audio
-                clip.close();
-
             }
         }
     }
 
-    static class ScoreManager {
+    public static class ScoreManager {
         private int score = 0;
         private int combo = 0;
+        private int maxCombo = 0;
+        private int perfectCount = 0;
+        private int goodCount = 0;
+        private int missCount = 0;
+        private JudgementCallback callback;
 
-        public void addScore(Judgement j) {
-            if (j == Judgement.MISS)
-                combo = 0;
-            else {
-                combo++;
-                score += j.score * (1 + (combo / 100));
-            }
-            System.out.println("Judgement: " + j + " | Score: " + score + " | Combo: " + combo);
+        public void setCallback(JudgementCallback callback) {
+            this.callback = callback;
         }
 
-        public int getScore() {
+        public synchronized void addScore(int lane, Judgement j) {
+            if (j == Judgement.MISS) {
+                combo = 0;
+                missCount++;
+            } else {
+                combo++;
+                if (combo > maxCombo) {
+                    maxCombo = combo;
+                }
+                if (j == Judgement.PERFECT) {
+                    perfectCount++;
+                } else if (j == Judgement.GOOD) {
+                    goodCount++;
+                }
+                int mult = getMultiplier();
+                score += j.score * mult;
+            }
+            if (callback != null) {
+                callback.onJudgement(lane, j);
+            }
+        }
+
+        public synchronized void addHoldTick(int pts) {
+            score += pts * getMultiplier();
+        }
+
+        public int getMultiplier() {
+            return Math.min(4, 1 + (combo / 10));
+        }
+
+        public synchronized int getScore() {
             return score;
         }
 
-        public int getCombo() {
+        public synchronized int getCombo() {
             return combo;
+        }
+
+        public synchronized int getMaxCombo() {
+            return Math.max(maxCombo, combo);
+        }
+
+        public synchronized int getPerfectCount() {
+            return perfectCount;
+        }
+
+        public synchronized int getGoodCount() {
+            return goodCount;
+        }
+
+        public synchronized int getMissCount() {
+            return missCount;
+        }
+
+        public synchronized double getAccuracy() {
+            int total = perfectCount + goodCount + missCount;
+            if (total == 0) {
+                return 100.0;
+            }
+            double weighted = perfectCount * 1.0 + goodCount * 0.65;
+            return (weighted / total) * 100.0;
+        }
+
+        public synchronized String computeGrade() {
+            int total = perfectCount + goodCount + missCount;
+            if (total == 0) {
+                return "S";
+            }
+            double acc = getAccuracy();
+            if (acc >= 93.0) {
+                return "S";
+            }
+            if (acc >= 84.0) {
+                return "A";
+            }
+            if (acc >= 72.0) {
+                return "B";
+            }
+            return "C";
         }
     }
 
-    static class InputController implements KeyListener {
+    public static class InputController implements KeyListener {
         private final GameEngine engine;
         private final Map<Integer, Integer> keyToLaneMap;
         private final boolean[] keysHeld;
@@ -465,21 +738,21 @@ public class RhythmGame extends JPanel implements Runnable {
             this.engine = engine;
             this.keysHeld = new boolean[lanes];
             this.keyToLaneMap = new HashMap<>();
-            int[] codes = { KeyEvent.VK_S, KeyEvent.VK_D, KeyEvent.VK_J, KeyEvent.VK_K, KeyEvent.VK_L };
-            for (int i = 0; i < lanes && i < codes.length; i++)
+            int[] codes = Session.getKeyCodes(lanes);
+            for (int i = 0; i < codes.length && i < lanes; i++) {
                 keyToLaneMap.put(codes[i], i);
+            }
         }
 
         @Override
         public void keyPressed(KeyEvent e) {
             Integer lane = keyToLaneMap.get(e.getKeyCode());
             if (lane != null) {
-
                 boolean isFirstPress = !keysHeld[lane];
                 keysHeld[lane] = true;
-
-                // Kirim status isFirstPress ke engine
-                engine.handlePress(lane, isFirstPress);
+                if (isFirstPress) {
+                    engine.handlePress(lane, true);
+                }
             }
         }
 
@@ -501,28 +774,42 @@ public class RhythmGame extends JPanel implements Runnable {
         }
     }
 
-    static class GameEngine {
+    public static class GameEngine {
         private final List<Note> notes = new CopyOnWriteArrayList<>();
         private final AudioController audio = new AudioController();
         private final ScoreManager scoreManager = new ScoreManager();
-        private boolean running = false;
-        private double startTime = 0;
+
+        private volatile boolean running = false;
+        private volatile boolean finished = false;
+
+        private long startNano = 0L;
+        private double clockDriftOffset = 0.0;
+
         private int lanes = 4;
-        private double approachTime = 2.0;
+        private double approachTime = 1.6;
+        private double durationSeconds = 60.0;
+        private String songTitle = "";
         private String backgroundPath;
         private String currentJsonPath;
-        private String bgPath;
+
         private GameEngine sharedClock;
         private boolean showSinglePlayerResult = true;
-        private boolean finished = false;
         private boolean soundEnabled = true;
+        private boolean passiveVisualMode = false;
 
         public void setSoundEnabled(boolean enabled) {
             soundEnabled = enabled;
-
             for (Note note : notes) {
                 note.setSoundEnabled(enabled);
             }
+        }
+
+        public void setPassiveVisualMode(boolean passive) {
+            this.passiveVisualMode = passive;
+        }
+
+        public void setJudgementCallback(JudgementCallback cb) {
+            scoreManager.setCallback(cb);
         }
 
         public void setShowSinglePlayerResult(boolean value) {
@@ -538,102 +825,148 @@ public class RhythmGame extends JPanel implements Runnable {
         }
 
         public void loadBeatmap(String jsonPath) throws Exception {
+            loadBeatmap(jsonPath, true);
+        }
+
+        public void loadBeatmap(String jsonPath, boolean shouldLoadAudio) throws Exception {
             this.currentJsonPath = jsonPath;
 
             SFXManager.loadSounds();
             Gson g = new Gson();
-            BeatmapData bm = g.fromJson(new FileReader(jsonPath), BeatmapData.class);
-            lanes = bm.lanes;
-            approachTime = bm.approachTime;
             File jf = new File(jsonPath);
-            if (bm.background != null)
-                bgPath = new File(jf.getParent(), bm.background).getAbsolutePath();
-            try {
-                audio.load(new File(jf.getParent(), bm.audioFile).getAbsolutePath());
-            } catch (Exception e) {
+
+            BeatmapData bm;
+            try (Reader reader = new InputStreamReader(new FileInputStream(jf), StandardCharsets.UTF_8)) {
+                bm = g.fromJson(reader, BeatmapData.class);
             }
+
+            if (bm == null || bm.notes == null || bm.notes.isEmpty()) {
+                throw new IllegalArgumentException("Format file beatmap tidak valid atau kosong.");
+            }
+            if (shouldLoadAudio && (bm.audioFile == null || bm.audioFile.trim().isEmpty())) {
+                throw new IllegalArgumentException("Beatmap tidak memiliki referensi audioFile.");
+            }
+
+            this.lanes = Math.max(4, Math.min(5, bm.lanes > 0 ? bm.lanes : 4));
+            this.approachTime = bm.approachTime > 0.2 ? bm.approachTime : 1.5;
+            this.songTitle = (bm.title != null && !bm.title.trim().isEmpty())
+                    ? bm.title.trim()
+                    : jf.getName().replace(".json", "");
+
+            if (shouldLoadAudio) {
+                File audioFile = new File(jf.getParent(), bm.audioFile);
+                audio.load(audioFile.getAbsolutePath());
+            }
+
             notes.clear();
-            for (NoteJSON n : bm.notes)
-                if ("hold".equalsIgnoreCase(n.type))
-                    notes.add(new HoldNote(n.lane, n.time, n.length));
-                else
-                    notes.add(new TapNote(n.lane, n.time));
-            // GANTI BAGIAN LOAD BACKGROUND DENGAN INI:
-            if (bm.background != null && !bm.background.isEmpty()) {
-                File bgFile = new File(jf.getParent(), bm.background);
-                if (bgFile.exists()) {
-                    this.backgroundPath = bgFile.getAbsolutePath();
+            double maxNoteEnd = 0.0;
+            for (NoteJSON n : bm.notes) {
+                if (n.lane < 0) {
+                    continue;
+                }
+                int clampedLane = Math.min(this.lanes - 1, n.lane);
+                if ("hold".equalsIgnoreCase(n.type) && n.length > 0.05) {
+                    notes.add(new HoldNote(clampedLane, n.time, n.length));
+                    maxNoteEnd = Math.max(maxNoteEnd, n.time + n.length);
                 } else {
-                    System.out.println("Warning: Background image not found at: " + bgFile.getAbsolutePath());
-                    this.backgroundPath = null;
+                    notes.add(new TapNote(clampedLane, n.time));
+                    maxNoteEnd = Math.max(maxNoteEnd, n.time);
                 }
             }
+
+            double audioDur = audio.getDurationSeconds();
+            this.durationSeconds = Math.max(audioDur, maxNoteEnd + 2.0);
+
+            if (bm.background != null && !bm.background.isEmpty()) {
+                String lower = bm.background.toLowerCase();
+                if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg")) {
+                    File bgFile = new File(jf.getParent(), bm.background);
+                    this.backgroundPath = bgFile.exists() ? bgFile.getAbsolutePath() : null;
+                } else {
+                    this.backgroundPath = null;
+                }
+            } else {
+                this.backgroundPath = null;
+            }
+
             setSoundEnabled(soundEnabled);
         }
 
         public void start() {
             running = true;
             finished = false;
+            clockDriftOffset = 0.0;
 
-            // Hanya engine utama yang memutar lagu
-            if (sharedClock == null) {
+            if (sharedClock == null && audio.isLoaded()) {
                 audio.play();
             }
-
-            startTime = System.nanoTime() / 1_000_000_000.0;
+            startNano = System.nanoTime();
         }
 
         public void update() {
-            if (!running)
+            if (!running) {
                 return;
+            }
 
             double currentTime = getAudioTime();
-
             boolean shouldFinish;
 
             if (sharedClock != null) {
                 shouldFinish = sharedClock.isFinished();
+            } else if (audio.isLoaded()) {
+                shouldFinish = (!audio.isPlaying() && currentTime > 2.0)
+                        || (durationSeconds > 3.0 && currentTime >= durationSeconds + 0.5);
             } else {
-                shouldFinish = !audio.isPlaying() && currentTime > 2.0;
+                shouldFinish = currentTime >= durationSeconds + 0.5;
             }
 
             if (shouldFinish) {
                 running = false;
                 finished = true;
-
-                audio.stop();
                 audio.close();
 
                 if (showSinglePlayerResult) {
-                    SwingUtilities.invokeLater(() -> {
-                        Main.showResult(
-                                scoreManager.getScore(),
-                                scoreManager.getCombo(),
-                                currentJsonPath);
-                    });
+                    SwingUtilities.invokeLater(() -> Main.showResult(
+                            scoreManager.getScore(),
+                            scoreManager.getMaxCombo(),
+                            scoreManager.getPerfectCount(),
+                            scoreManager.getGoodCount(),
+                            scoreManager.getMissCount(),
+                            scoreManager.getAccuracy(),
+                            scoreManager.computeGrade(),
+                            currentJsonPath
+                    ));
                 }
-
                 return;
             }
 
-            for (Note n : notes) {
-                n.update(currentTime, scoreManager);
+            if (passiveVisualMode) {
+                for (Note n : notes) {
+                    if (!n.isHit() && !n.isMissed()) {
+                        double endT = (n instanceof HoldNote)
+                                ? n.getTime() + ((HoldNote) n).getLength()
+                                : n.getTime();
+                        if (currentTime > endT + 0.75) {
+                            n.markMissedExternally();
+                        }
+                    }
+                }
+            } else {
+                for (Note n : notes) {
+                    n.update(currentTime, scoreManager);
+                }
             }
         }
 
         public void stop() {
             running = false;
-
-            if (audio != null) {
-                audio.stop();
-                audio.close();
-            }
+            audio.close();
         }
 
         public void handlePress(int lane, boolean isFirstPress) {
-            if (!running)
+            if (!running) {
                 return;
-
+            }
             if (isFirstPress && soundEnabled) {
                 SFXManager.play("normal");
             }
@@ -644,49 +977,53 @@ public class RhythmGame extends JPanel implements Runnable {
 
             for (Note n : notes) {
                 if (n.lane == lane && !n.isHit && !n.isMissed) {
-                    double diff = n.time - now;
-                    if (Math.abs(diff) < minDiff) {
-                        minDiff = Math.abs(diff);
+                    if (n instanceof HoldNote && ((HoldNote) n).isHolding) {
+                        continue;
+                    }
+                    double diff = Math.abs(n.time - now);
+                    if (diff < minDiff) {
+                        minDiff = diff;
                         closest = n;
                     }
                 }
             }
 
             if (closest != null && minDiff <= Judgement.MISS.window) {
-
                 closest.onKeyPressed(closest.time - now, scoreManager);
-            } else {
-
-                if (isFirstPress) {
-                    scoreManager.addScore(Judgement.MISS);
-
-                    if (soundEnabled) {
-                        SFXManager.play("failed");
-                    }
-
-                    System.out.println("Press ignored (out of judgement window). diff=" + minDiff);
-                }
             }
         }
 
         public void handleRelease(int lane) {
-            if (!running)
+            if (!running) {
                 return;
-            for (Note n : notes)
-                if (n.lane == lane && n instanceof HoldNote)
-                    n.onKeyReleased(getAudioTime(), scoreManager);
+            }
+            double now = getAudioTime();
+            for (Note n : notes) {
+                if (n.lane == lane && n instanceof HoldNote) {
+                    n.onKeyReleased(now, scoreManager);
+                }
+            }
         }
 
         public double getAudioTime() {
             if (sharedClock != null) {
                 return sharedClock.getAudioTime();
             }
-
-            if (audio.isPlaying()) {
-                return audio.getPosition();
+            if (!running) {
+                return 0.0;
             }
+            double nanoSec = (System.nanoTime() - startNano) / 1_000_000_000.0;
+            if (audio.isPlaying()) {
+                double clipSec = audio.getPosition();
+                double targetOffset = clipSec - nanoSec;
 
-            return (System.nanoTime() / 1e9) - startTime;
+                if (Math.abs(targetOffset - clockDriftOffset) > 0.25) {
+                    clockDriftOffset = targetOffset;
+                } else {
+                    clockDriftOffset += (targetOffset - clockDriftOffset) * 0.12;
+                }
+            }
+            return Math.max(0.0, nanoSec + clockDriftOffset);
         }
 
         public boolean isRunning() {
@@ -705,6 +1042,18 @@ public class RhythmGame extends JPanel implements Runnable {
             return approachTime;
         }
 
+        public double getDurationSeconds() {
+            return durationSeconds;
+        }
+
+        public String getSongTitle() {
+            return songTitle;
+        }
+
+        public ScoreManager getScoreManager() {
+            return scoreManager;
+        }
+
         public int getScore() {
             return scoreManager.getScore();
         }
@@ -721,138 +1070,4 @@ public class RhythmGame extends JPanel implements Runnable {
             return currentJsonPath;
         }
     }
-
-    // ==========================================
-    // VIEW: Rendering
-    // ==========================================
-
-    public RhythmGame() {
-        setPreferredSize(new Dimension(WIDTH, HEIGHT));
-        setBackground(Color.BLACK);
-        setFocusable(true);
-        engine = new GameEngine();
-    }
-
-    private void drawLanes(Graphics2D g) {
-        int lanes = engine.getLanes();
-        int startX = (WIDTH - (lanes * NOTE_WIDTH)) / 2;
-        g.setColor(Color.WHITE);
-        g.setStroke(new BasicStroke(3));
-        g.drawLine(startX, HIT_Y, startX + lanes * NOTE_WIDTH, HIT_Y);
-
-        for (int i = 0; i < lanes; i++) {
-            int x = startX + i * NOTE_WIDTH;
-            g.setColor(new Color(30, 30, 30, 100));
-            g.fillRect(x, 0, NOTE_WIDTH, HEIGHT);
-            g.setColor(Color.GRAY);
-            g.drawRect(x, 0, NOTE_WIDTH, HEIGHT);
-            if (input != null && input.isLanePressed(i)) {
-                g.setColor(new Color(255, 255, 255, 50));
-                g.fillRect(x, 0, NOTE_WIDTH, HEIGHT);
-                g.setColor(LANE_COLORS[i % LANE_COLORS.length]);
-                g.fillOval(x + 5, HIT_Y - 10, NOTE_WIDTH - 10, 20);
-            }
-        }
-    }
-
-    private void drawNotes(Graphics2D g) {
-        double currentTime = engine.getAudioTime();
-        double approachTime = engine.getApproachTime();
-        int lanes = engine.getLanes();
-        int startX = (WIDTH - (lanes * NOTE_WIDTH)) / 2;
-        double speed = HIT_Y / approachTime;
-
-        for (Note n : engine.getNotes()) {
-
-            if (n.isMissed())
-                continue;
-
-            if (n instanceof TapNote && n.isHit())
-                continue;
-
-            if (n instanceof HoldNote && ((HoldNote) n).completed)
-                continue;
-
-            double timeDiff = n.getTime() - currentTime;
-
-            if (!(n instanceof HoldNote) && (timeDiff > approachTime || timeDiff < -1.0))
-                continue;
-
-            int x = startX + n.getLane() * NOTE_WIDTH;
-            int y = (int) (HIT_Y - (timeDiff * speed));
-            Color c = LANE_COLORS[n.getLane() % LANE_COLORS.length];
-
-            if (n instanceof HoldNote) {
-                HoldNote hn = (HoldNote) n;
-                int tailLength = (int) (hn.getLength() * speed);
-                int tailY = y - tailLength;
-
-                if (hn.isHolding) {
-
-                    y = HIT_Y;
-
-                    double endTime = hn.getTime() + hn.getLength();
-                    double remainingTime = endTime - currentTime;
-
-                    tailLength = (int) (remainingTime * speed);
-
-                    if (tailLength < 0)
-                        tailLength = 0;
-
-                    tailY = y - tailLength;
-                }
-
-                g.setColor(c.darker());
-                g.fillRect(x + 15, tailY, NOTE_WIDTH - 30, tailLength);
-                g.setColor(c);
-                g.drawRect(x + 15, tailY, NOTE_WIDTH - 30, tailLength);
-            }
-
-            // --- GAMBAR KEPALA NOTE ---
-            g.setColor(c);
-            g.fillRoundRect(x + 5, y - 10, NOTE_WIDTH - 10, 20, 10, 10);
-
-            g.setColor(Color.WHITE);
-            g.setStroke(new BasicStroke(2));
-            g.drawRoundRect(x + 5, y - 10, NOTE_WIDTH - 10, 20, 10, 10);
-        }
-    }
-
-    private void drawUI(Graphics2D g) {
-        g.setColor(Color.WHITE);
-        g.setFont(new Font("Arial", Font.BOLD, 20));
-        g.drawString("Score: " + engine.getScore(), 20, 30);
-        g.drawString("Combo: " + engine.getCombo(), 20, 60);
-    }
-
-    @Override
-    public void run() {
-
-        introStartTime = System.currentTimeMillis();
-
-        boolean soundIntroPlayed = false;
-
-        while (Thread.currentThread() == gameThread) {
-
-            double time = (System.currentTimeMillis() - introStartTime) / 1000.0;
-
-            if (!soundIntroPlayed) {
-                SFXManager.play("start");
-                soundIntroPlayed = true;
-            }
-
-            if (time >= 3.0 && !engineStarted) {
-                if (engine != null)
-                    engine.start();
-                engineStarted = true;
-            }
-
-            if (engine != null && engineStarted) {
-                engine.update();
-            }
-
-            repaint();
-        }
-    }
-
 }

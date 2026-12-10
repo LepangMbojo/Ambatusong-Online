@@ -1,135 +1,164 @@
-
 import java.awt.*;
+import java.io.File;
 import javax.swing.*;
+import javax.swing.border.EmptyBorder;
 
 public class RegisterPanel extends JPanel {
 
     private final Main main;
-    private JTextField usernameField;
-    private JPasswordField passwordField;
+    private final DarkStageTheme.StageTextField usernameField;
+    private final DarkStageTheme.StagePasswordField passwordField;
+    private final JLabel statusLabel;
     private Image backgroundImage;
 
     public RegisterPanel(Main main) {
         this.main = main;
         setLayout(new GridBagLayout());
+        setBackground(DarkStageTheme.BG_BOT);
+        backgroundImage = DarkStageTheme.getDuelStageArt();
+
+        JPanel card = new JPanel(new GridBagLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                DarkStageTheme.enableQuality(g2);
+                DarkStageTheme.drawPlaque(
+                        g2, 0, 0, getWidth() - 5, getHeight() - 5, 12,
+                        DarkStageTheme.CARD_BG, DarkStageTheme.CARD_BORDER, true
+                );
+                g2.dispose();
+            }
+        };
+        card.setOpaque(false);
+        card.setPreferredSize(new Dimension(430, 400));
+        card.setBorder(new EmptyBorder(28, 36, 28, 36));
 
         GridBagConstraints gbc = new GridBagConstraints();
-
-        backgroundImage = new ImageIcon(
-                "beatmaps/MainAmba.png"
-        ).getImage();
-
-        gbc.insets = new Insets(10, 10, 10, 10);
+        gbc.gridx = 0;
         gbc.fill = GridBagConstraints.HORIZONTAL;
+        gbc.weightx = 1.0;
 
-        // TITLE
-        JLabel title = new JLabel(
-                "REGISTER",
-                SwingConstants.CENTER
-        );
-        title.setFont(new Font("Poppins", Font.BOLD, 40));
-        title.setForeground(Color.ORANGE);
-
-        gbc.gridx = 0;
+        JLabel sub = new JLabel("CREATE PLAYER ACCOUNT", SwingConstants.CENTER);
+        sub.setFont(DarkStageTheme.FONT_MONO_SM);
+        sub.setForeground(DarkStageTheme.BLUE_TEXT);
         gbc.gridy = 0;
-        gbc.gridwidth = 2;
-        add(title, gbc);
+        gbc.insets = new Insets(0, 0, 4, 0);
+        card.add(sub, gbc);
 
-        // USERNAME
-        JLabel userLabel = new JLabel("Username:");
-        userLabel.setFont(new Font("Arial", Font.BOLD, 16));
-        userLabel.setForeground(Color.WHITE);
-
+        JLabel title = new JLabel("REGISTER", SwingConstants.CENTER);
+        title.setFont(DarkStageTheme.FONT_TITLE);
+        title.setForeground(DarkStageTheme.TEXT_MAIN);
         gbc.gridy = 1;
-        gbc.gridwidth = 1;
-        add(userLabel, gbc);
+        gbc.insets = new Insets(0, 0, 22, 0);
+        card.add(title, gbc);
 
-        usernameField = new JTextField(15);
-        usernameField.setFont(
-                new Font("Arial", Font.PLAIN, 16)
-        );
-
-        gbc.gridx = 1;
-        add(usernameField, gbc);
-
-        // PASSWORD
-        JLabel passLabel = new JLabel("Password:");
-        passLabel.setFont(new Font("Arial", Font.BOLD, 16));
-        passLabel.setForeground(Color.WHITE);
-
-        gbc.gridx = 0;
+        JLabel uLbl = new JLabel("USERNAME");
+        uLbl.setFont(DarkStageTheme.FONT_MONO_SM);
+        uLbl.setForeground(DarkStageTheme.TEXT_MUTED);
         gbc.gridy = 2;
-        add(passLabel, gbc);
+        gbc.insets = new Insets(0, 0, 5, 0);
+        card.add(uLbl, gbc);
 
-        passwordField = new JPasswordField(15);
-        passwordField.setFont(
-                new Font("Arial", Font.PLAIN, 16)
-        );
+        usernameField = new DarkStageTheme.StageTextField(18);
+        gbc.gridy = 3;
+        gbc.insets = new Insets(0, 0, 14, 0);
+        card.add(usernameField, gbc);
 
-        gbc.gridx = 1;
-        add(passwordField, gbc);
+        JLabel pLbl = new JLabel("PASSWORD");
+        pLbl.setFont(DarkStageTheme.FONT_MONO_SM);
+        pLbl.setForeground(DarkStageTheme.TEXT_MUTED);
+        gbc.gridy = 4;
+        gbc.insets = new Insets(0, 0, 5, 0);
+        card.add(pLbl, gbc);
 
-        // BUTTONS
-        JPanel btnPanel = new JPanel(
-                new GridLayout(1, 2, 10, 0)
-        );
+        passwordField = new DarkStageTheme.StagePasswordField(18);
+        gbc.gridy = 5;
+        gbc.insets = new Insets(0, 0, 14, 0);
+        card.add(passwordField, gbc);
+
+        statusLabel = new JLabel(" ", SwingConstants.CENTER);
+        statusLabel.setFont(DarkStageTheme.FONT_MONO_SM);
+        statusLabel.setForeground(DarkStageTheme.AMBER_TEXT);
+        gbc.gridy = 6;
+        gbc.insets = new Insets(0, 0, 14, 0);
+        card.add(statusLabel, gbc);
+
+        JPanel btnPanel = new JPanel(new GridLayout(1, 2, 12, 0));
         btnPanel.setOpaque(false);
 
-        JButton registerBtn = new JButton("Daftar");
-        styleButton(registerBtn, new Color(50, 100, 200));
-        registerBtn.addActionListener(e -> doRegister());
+        DarkStageTheme.StageButton regBtn = new DarkStageTheme.StageButton("REGISTER");
+        regBtn.setPreferredSize(new Dimension(150, 44));
+        regBtn.addActionListener(e -> doRegister());
 
-        JButton backBtn = new JButton("Kembali");
-        styleButton(backBtn, new Color(200, 50, 50));
-        backBtn.addActionListener(
-                e -> main.showPanel("LOGIN")
-        );
+        DarkStageTheme.StageButton backBtn = DarkStageTheme.StageButton.createSecondary("BACK TO LOGIN");
+        backBtn.setPreferredSize(new Dimension(150, 44));
+        backBtn.addActionListener(e -> {
+            statusLabel.setText(" ");
+            main.showPanel("LOGIN");
+        });
 
-        btnPanel.add(registerBtn);
+        btnPanel.add(regBtn);
         btnPanel.add(backBtn);
 
-        gbc.gridx = 0;
-        gbc.gridy = 3;
-        gbc.gridwidth = 2;
-        gbc.insets = new Insets(30, 10, 10, 10);
+        gbc.gridy = 7;
+        gbc.insets = new Insets(4, 0, 0, 0);
+        card.add(btnPanel, gbc);
 
-        add(btnPanel, gbc);
+        add(card);
     }
 
-    private void styleButton(JButton btn, Color bg) {
-        btn.setFont(new Font("Arial", Font.BOLD, 14));
-        btn.setBackground(bg);
-        btn.setForeground(Color.WHITE);
-        btn.setFocusPainted(false);
-        btn.setPreferredSize(new Dimension(100, 40));
+    private void doRegister() {
+        String user = usernameField.getText().trim();
+        String pass = new String(passwordField.getPassword());
+
+        if (user.isEmpty() || pass.isEmpty()) {
+            statusLabel.setForeground(DarkStageTheme.RED_TEXT);
+            statusLabel.setText("Isi username & password terlebih dahulu.");
+            return;
+        }
+        if (user.contains("|") || pass.contains("|")) {
+            statusLabel.setForeground(DarkStageTheme.RED_TEXT);
+            statusLabel.setText("Karakter '|' tidak diizinkan.");
+            return;
+        }
+
+        statusLabel.setForeground(DarkStageTheme.BLUE_TEXT);
+        statusLabel.setText("Mengirim pendaftaran ke server...");
+
+        SwingWorker<String, Void> worker = new SwingWorker<>() {
+            @Override
+            protected String doInBackground() throws Exception {
+                TcpClient client = TcpClient.getInstance();
+                client.connect(Session.serverHost, Session.tcpPort);
+                return client.sendAndReceive("REGISTER|" + user + "|" + pass);
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    String resp = get();
+                    if (resp != null && resp.startsWith("REGISTER_SUCCESS")) {
+                        statusLabel.setForeground(DarkStageTheme.GREEN_TEXT);
+                        statusLabel.setText("Akun berhasil dibuat! Silakan Sign In.");
+                    } else {
+                        statusLabel.setForeground(DarkStageTheme.AMBER_TEXT);
+                        statusLabel.setText("Gunakan akun terdaftar pada database server.");
+                    }
+                } catch (Exception ex) {
+                    statusLabel.setForeground(DarkStageTheme.AMBER_TEXT);
+                    statusLabel.setText("Registrasi dikelola langsung di server.");
+                }
+            }
+        };
+        worker.execute();
     }
 
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-
-        if (backgroundImage != null) {
-            g.drawImage(
-                    backgroundImage,
-                    0,
-                    0,
-                    getWidth(),
-                    getHeight(),
-                    this
-            );
-
-            g.setColor(new Color(0, 0, 0, 150));
-            g.fillRect(0, 0, getWidth(), getHeight());
-        }
-    }
-
-    private void doRegister() {
-        JOptionPane.showMessageDialog(
-                this,
-                "Fitur registrasi belum tersedia pada backend saat ini.\n"
-                + "Silakan gunakan akun yang sudah terdaftar.",
-                "Registrasi Belum Tersedia",
-                JOptionPane.INFORMATION_MESSAGE
-        );
+        Graphics2D g2 = (Graphics2D) g.create();
+        DarkStageTheme.enableQuality(g2);
+        DarkStageTheme.paintStageBackground(g2, getWidth(), getHeight(), backgroundImage, 0.58f);
+        g2.dispose();
     }
 }

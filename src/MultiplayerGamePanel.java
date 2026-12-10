@@ -1,8 +1,10 @@
 import java.awt.*;
 import java.awt.event.*;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import javax.swing.*;
 
 public class MultiplayerGamePanel extends JPanel {
@@ -11,63 +13,54 @@ public class MultiplayerGamePanel extends JPanel {
 
     private RhythmGame.GameEngine player;
     private RhythmGame.GameEngine opponent;
+    private Image backgroundImage;
+
+    private final HighwayRenderer playerHighway = new HighwayRenderer();
+    private final HighwayRenderer opponentHighway = new HighwayRenderer();
 
     private UdpClient udpClient;
-    private Timer gameTimer;
+    private Consumer<String> udpListener;
+    private final Timer gameTimer;
 
-    private long countdownStart;
-    private boolean networkReady = false;
-    private boolean gameStarted = false;
-    private boolean resultShown = false;
+    private long countdownStartMs = 0L;
+    private volatile boolean networkReady = false;
+    private volatile boolean gameStarted = false;
+    private volatile boolean resultShown = false;
 
     private volatile int opponentScore = 0;
     private volatile int opponentCombo = 0;
-    private volatile String opponentName = "Menunggu pemain...";
+    private volatile int opponentMaxCombo = 0;
+    private volatile String opponentName = "Rival";
     private volatile boolean opponentConnected = false;
 
     private int lastSentScore = -1;
     private int lastSentCombo = -1;
+    private long lastHeartbeatSentMs = 0L;
+
+    private double displayedTugRatio = 0.5;
 
     private final Map<Integer, Integer> playerKeys = new HashMap<>();
     private final boolean[] playerHeld = new boolean[5];
-    private final long[] playerLaneFlash = new long[5];
-    private final long[] opponentLaneFlash = new long[5];
-
-    // Status tombol yang sedang ditahan oleh lawan.
     private final boolean[] opponentHeld = new boolean[5];
-
-    private static final long HIT_FLASH_DURATION = 150_000_000L;
-
-    private final Color[] laneColors = {
-            Color.RED, Color.CYAN, Color.GREEN,
-            Color.YELLOW, Color.MAGENTA
-    };
-
-    private final int HIT_Y = 480;
 
     public MultiplayerGamePanel(Main main) {
         this.main = main;
 
         setLayout(null);
-        setBackground(new Color(10, 10, 20));
+        setBackground(DarkStageTheme.BG_BOT);
         setFocusable(true);
 
-        setupControls();
-
-        gameTimer = new Timer(16, e -> updateBattle());
+        gameTimer = new Timer(8, e -> updateBattle());
 
         addKeyListener(new KeyAdapter() {
-
             @Override
             public void keyPressed(KeyEvent e) {
                 int key = e.getKeyCode();
-
                 if (key == KeyEvent.VK_ESCAPE) {
                     stopBattle();
                     main.showPanel("ROOM_LOBBY");
                     return;
                 }
-
                 handlePlayerInput(key, true);
             }
 
@@ -78,308 +71,428 @@ public class MultiplayerGamePanel extends JPanel {
         });
     }
 
-    private void setupControls() {
-
-        int[] keys = {
-                KeyEvent.VK_S,
-                KeyEvent.VK_D,
-                KeyEvent.VK_J,
-                KeyEvent.VK_K
-        };
-
-        for (int i = 0; i < keys.length; i++) {
-            playerKeys.put(keys[i], i);
-        }
-    }
-
-
-    private void sendInputEvent(String action, int lane) {
-
-        if (udpClient == null || !udpClient.isRunning()) {
-            return;
-        }
-
-        try {
-            udpClient.sendGameEvent(
-                    "INPUT|" + action + "|" + lane
-            );
-        } catch (IOException e) {
-            System.err.println("[UDP] Gagal mengirim input: " + e.getMessage());
+    private void rebuildKeymap(int lanes) {
+        playerKeys.clear();
+        int[] codes = Session.getKeyCodes(lanes);
+        for (int i = 0; i < codes.length && i < lanes; i++) {
+            playerKeys.put(codes[i], i);
         }
     }
 
     public void startBattle(String beatmapPath) {
-
         stopBattle();
 
         try {
-            player = new RhythmGame.GameEngine();
+            playerHighway.reset();
+            opponentHighway.reset();
 
-            player.loadBeatmap(beatmapPath);
+            player = new RhythmGame.GameEngine();
+            player.loadBeatmap(beatmapPath, true);
             player.setShowSinglePlayerResult(false);
 
             opponent = new RhythmGame.GameEngine();
-
-            opponent.loadBeatmap(beatmapPath);
+            opponent.loadBeatmap(beatmapPath, false);
             opponent.setShowSinglePlayerResult(false);
             opponent.setSoundEnabled(false);
-
-            // Mengikuti audio clock pemain lokal.
-            // Tidak memutar audio kedua kali.
+            opponent.setPassiveVisualMode(true);
             opponent.setSharedClock(player);
+
+            backgroundImage = DarkStageTheme.getDuelStageArt();
+
+            int lanes = player.getLanes();
+            rebuildKeymap(lanes);
+
+            player.setJudgementCallback((lane, judgement) -> {
+                if (judgement == RhythmGame.Judgement.MISS) {
+                    playerHighway.triggerCallout("MISS", DarkStageTheme.RED_TEXT);
+                } else {
+                    Color rim = DarkStageTheme.FRET_RIM[Math.max(0, lane) % DarkStageTheme.FRET_RIM.length];
+                    playerHighway.triggerHitEffect(lane, lanes, judgement.name(), rim);
+                }
+            });
+
             gameStarted = false;
             resultShown = false;
             networkReady = false;
 
             opponentScore = 0;
             opponentCombo = 0;
-            opponentName = "Menghubungkan...";
-            opponentConnected = false;
+            opponentMaxCombo = 0;
+            displayedTugRatio = 0.5;
+
+            if (Session.opponentUsername != null && !Session.opponentUsername.trim().isEmpty()) {
+                opponentName = Session.opponentUsername.trim();
+                opponentConnected = true;
+            } else {
+                opponentName = "Menunggu lawan...";
+                opponentConnected = false;
+            }
 
             lastSentScore = -1;
             lastSentCombo = -1;
+            lastHeartbeatSentMs = 0L;
 
-            java.util.Arrays.fill(opponentHeld, false);
-            java.util.Arrays.fill(playerLaneFlash, 0);
-            java.util.Arrays.fill(opponentLaneFlash, 0);
+            Arrays.fill(playerHeld, false);
+            Arrays.fill(opponentHeld, false);
 
-            countdownStart = 0;
-
+            countdownStartMs = 0L;
             gameTimer.start();
-
             requestFocusInWindow();
 
-            connectUdp();
+            attachOrConnectUdp();
 
         } catch (Exception e) {
             e.printStackTrace();
-
             JOptionPane.showMessageDialog(
                     this,
-                    "Gagal memuat Multiplayer Battle: " + e.getMessage());
-
+                    "Gagal memuat Multiplayer Battle:\n" + e.getMessage(),
+                    "Battle Error",
+                    JOptionPane.ERROR_MESSAGE
+            );
             stopBattle();
             main.showPanel("ROOM_LOBBY");
         }
     }
 
-    private void connectUdp() {
+    private void attachOrConnectUdp() {
+        udpListener = this::handleUdpMessage;
+
+        UdpClient shared = Session.getSharedUdpClient();
+        if (shared != null && shared.isRunning()) {
+            this.udpClient = shared;
+            this.udpClient.addMessageListener(udpListener);
+            this.networkReady = true;
+            this.countdownStartMs = System.currentTimeMillis();
+            RhythmGame.SFXManager.play("start");
+            sendHeartbeatForce();
+            System.out.println("[MULTIPLAYER] Menggunakan sesi UDP persisten dari Lobby.");
+            return;
+        }
 
         Thread connectionThread = new Thread(() -> {
-
             try {
                 TcpClient tcp = TcpClient.getInstance();
-
                 if (!tcp.isConnected()) {
                     throw new IOException("Koneksi TCP terputus.");
                 }
 
-                udpClient = new UdpClient(
-                        "100.101.38.13",
-                        5001,
-                        getUdpToken(tcp));
+                String token = requestUdpToken(tcp);
+                UdpClient freshClient = new UdpClient(Session.serverHost, Session.udpPort, token);
+                freshClient.addMessageListener(udpListener);
 
-                udpClient.addMessageListener(this::handleUdpMessage);
-
-                if (!udpClient.register()) {
-                    throw new IOException("Registrasi UDP gagal.");
+                if (!freshClient.register()) {
+                    freshClient.disconnect();
+                    throw new IOException("Registrasi UDP ditolak server.");
                 }
 
-                SwingUtilities.invokeLater(() -> {
+                Session.setSharedUdpClient(freshClient);
 
+                SwingUtilities.invokeLater(() -> {
                     if (player == null) {
-                        udpClient.disconnect();
                         return;
                     }
-
-                    networkReady = true;
-
-                    countdownStart = System.currentTimeMillis();
-
-                    System.out.println("[MULTIPLAYER] UDP siap.");
-
+                    this.udpClient = freshClient;
+                    this.networkReady = true;
+                    this.countdownStartMs = System.currentTimeMillis();
+                    RhythmGame.SFXManager.play("start");
+                    sendHeartbeatForce();
+                    System.out.println("[MULTIPLAYER] UDP baru siap.");
                 });
 
             } catch (Exception e) {
-
-                System.err.println(
-                        "[MULTIPLAYER] Koneksi UDP gagal: " + e.getMessage());
-
+                System.err.println("[MULTIPLAYER] Koneksi UDP gagal: " + e.getMessage());
                 SwingUtilities.invokeLater(() -> {
-
                     JOptionPane.showMessageDialog(
                             this,
-                            "Gagal menghubungkan UDP:\n" + e.getMessage());
-
+                            "Gagal menghubungkan UDP:\n" + e.getMessage(),
+                            "UDP Error",
+                            JOptionPane.WARNING_MESSAGE
+                    );
                     stopBattle();
                     main.showPanel("ROOM_LOBBY");
-
                 });
             }
-
-        }, "UDP-Connection");
+        }, "UDP-Battle-Connect");
 
         connectionThread.setDaemon(true);
         connectionThread.start();
     }
 
-    private String getUdpToken(TcpClient tcp) throws IOException {
-
+    private String requestUdpToken(TcpClient tcp) throws IOException {
         String response = tcp.sendAndReceive("GET_UDP_TOKEN");
-
         if (response == null || !response.startsWith("UDP_TOKEN|")) {
-            throw new IOException(
-                    "Token UDP tidak valid: " + response);
+            throw new IOException("Token UDP tidak valid: " + response);
+        }
+        return response.substring("UDP_TOKEN|".length());
+    }
+
+    private void sendInputEvent(String action, int lane) {
+        if (udpClient == null || !udpClient.isRunning()) {
+            return;
+        }
+        try {
+
+            udpClient.sendGameEvent("INPUT|" + action + "|" + lane);
+        } catch (IOException e) {
+            System.err.println("[UDP] Gagal mengirim input: " + e.getMessage());
+        }
+    }
+
+    private void sendHeartbeatForce() {
+        if (udpClient == null || !udpClient.isRunning()) {
+            return;
+        }
+        int sc = player != null ? player.getScore() : 0;
+        int cb = player != null ? player.getCombo() : 0;
+        lastSentScore = sc;
+        lastSentCombo = cb;
+        lastHeartbeatSentMs = System.currentTimeMillis();
+        try {
+            udpClient.sendGameEvent("STATE|" + sc + "|" + cb);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void sendPlayerStatePeriodic() {
+        if (udpClient == null || !udpClient.isRunning() || player == null) {
+            return;
         }
 
-        return response.substring("UDP_TOKEN|".length());
+        int score = player.getScore();
+        int combo = player.getCombo();
+        long now = System.currentTimeMillis();
+
+        boolean changed = (score != lastSentScore || combo != lastSentCombo);
+        boolean heartbeatDue = (now - lastHeartbeatSentMs >= 300L);
+
+        if (!changed && !heartbeatDue) {
+            return;
+        }
+
+        lastSentScore = score;
+        lastSentCombo = combo;
+        lastHeartbeatSentMs = now;
+
+        try {
+            udpClient.sendGameEvent("STATE|" + score + "|" + combo);
+        } catch (IOException e) {
+            System.err.println("[UDP] Gagal mengirim STATE: " + e.getMessage());
+        }
     }
 
     private void handleUdpMessage(String message) {
         String[] parts = message.split("\\|", 5);
-
         if (parts.length < 5 || !parts[0].equals("EVENT")) {
             return;
         }
 
-        String username = parts[2];
+        String senderUser = parts[2];
         String eventType = parts[3];
         String payload = parts[4];
 
-        if (eventType.equals("STATE")) {
+        if (senderUser != null && senderUser.equalsIgnoreCase(Session.username)) {
+            return;
+        }
 
+        if (senderUser != null && !senderUser.trim().isEmpty()) {
+            opponentName = senderUser.trim();
+            Session.opponentUsername = opponentName;
+            opponentConnected = true;
+        }
+
+        if ("STATE".equals(eventType)) {
             try {
                 String[] state = payload.split("\\|");
-
                 if (state.length < 2) {
                     return;
                 }
+                int newScore = Integer.parseInt(state[0].trim());
+                int newCombo = Integer.parseInt(state[1].trim());
 
-                int score = Integer.parseInt(state[0]);
-                int combo = Integer.parseInt(state[1]);
+                int prevScore = opponentScore;
+                int prevCombo = opponentCombo;
 
-                opponentName = username;
-                opponentScore = score;
-                opponentCombo = combo;
-                opponentConnected = true;
+                opponentScore = newScore;
+                opponentCombo = newCombo;
+                if (newCombo > opponentMaxCombo) {
+                    opponentMaxCombo = newCombo;
+                }
+
+                SwingUtilities.invokeLater(() -> reconcileOpponentState(prevScore, prevCombo, newScore, newCombo));
 
             } catch (NumberFormatException e) {
                 System.err.println("[UDP] Data STATE tidak valid: " + message);
             }
-
             return;
         }
 
-        if (eventType.equals("INPUT")) {
-
+        if ("INPUT".equals(eventType)) {
             String[] inputData = payload.split("\\|");
-
             if (inputData.length < 2) {
                 return;
             }
-
-            String action = inputData[0];
-
+            String action = inputData[0].trim();
             try {
-
-                int lane = Integer.parseInt(inputData[1]);
-
-                SwingUtilities.invokeLater(() -> {
-
-                    if (!gameStarted || opponent == null) {
-                        return;
-                    }
-
-                    if (lane < 0 || lane >= opponent.getLanes()) {
-                        return;
-                    }
-
-                    if (action.equals("PRESS")) {
-                        opponentHeld[lane] = true;
-
-                        opponentLaneFlash[lane] =
-                                System.nanoTime() + HIT_FLASH_DURATION;
-
-                        opponent.handlePress(lane, true);
-
-                    } else if (action.equals("RELEASE")) {
-
-                        opponentHeld[lane] = false;
-
-                        opponent.handleRelease(lane);
-                    }
-                });
-
+                int lane = Integer.parseInt(inputData[1].trim());
+                SwingUtilities.invokeLater(() -> applyOpponentVisualInput(action, lane));
             } catch (NumberFormatException e) {
                 System.err.println("[UDP] Data INPUT tidak valid: " + message);
             }
         }
     }
 
-    private void handlePlayerInput(int key, boolean pressed) {
-        if (!gameStarted || player == null) {
+    private void applyOpponentVisualInput(String action, int lane) {
+        if (opponent == null) {
+            return;
+        }
+        int lanes = opponent.getLanes();
+        if (lane < 0 || lane >= lanes) {
             return;
         }
 
-        Integer lane = playerKeys.get(key);
+        if ("PRESS".equals(action)) {
+            opponentHeld[lane] = true;
+            if (!gameStarted) {
+                return;
+            }
 
-        if (lane == null) {
+            double now = opponent.getAudioTime();
+            RhythmGame.Note best = null;
+            double minDiff = Double.MAX_VALUE;
+
+            for (RhythmGame.Note n : opponent.getNotes()) {
+                if (n.getLane() == lane && !n.isHit() && !n.isMissed()) {
+                    if (n instanceof RhythmGame.HoldNote && ((RhythmGame.HoldNote) n).isHolding) {
+                        continue;
+                    }
+                    double d = Math.abs(n.getTime() - now);
+                    if (d < minDiff) {
+                        minDiff = d;
+                        best = n;
+                    }
+                }
+            }
+
+            if (best != null && minDiff <= 0.85) {
+                Color rim = DarkStageTheme.FRET_RIM[lane % DarkStageTheme.FRET_RIM.length];
+                String callout = minDiff <= 0.16 ? "PERFECT" : "GOOD";
+                if (best instanceof RhythmGame.HoldNote) {
+                    ((RhythmGame.HoldNote) best).isHolding = true;
+                } else {
+                    best.markHitExternally();
+                }
+                opponentHighway.triggerHitEffect(lane, lanes, callout, rim);
+            }
+
+        } else if ("RELEASE".equals(action)) {
+            opponentHeld[lane] = false;
+            if (!gameStarted) {
+                return;
+            }
+            for (RhythmGame.Note n : opponent.getNotes()) {
+                if (n.getLane() == lane && n instanceof RhythmGame.HoldNote) {
+                    RhythmGame.HoldNote hn = (RhythmGame.HoldNote) n;
+                    if (hn.isHolding) {
+                        hn.markHitExternally();
+                        Color rim = DarkStageTheme.FRET_RIM[lane % DarkStageTheme.FRET_RIM.length];
+                        opponentHighway.triggerHitEffect(lane, lanes, "PERFECT", rim);
+                    }
+                }
+            }
+        }
+    }
+
+    private void reconcileOpponentState(int prevScore, int prevCombo, int newScore, int newCombo) {
+        if (!gameStarted || opponent == null) {
+            return;
+        }
+        if (newCombo == 0 && prevCombo > 0) {
+            opponentHighway.triggerCallout("MISS", DarkStageTheme.RED_TEXT);
+            return;
+        }
+        if (newCombo > prevCombo) {
+            double now = opponent.getAudioTime();
+
+            RhythmGame.Note candidate = null;
+            double bestAbs = Double.MAX_VALUE;
+            for (RhythmGame.Note n : opponent.getNotes()) {
+                if (!n.isHit() && !n.isMissed()) {
+                    double diff = n.getTime() - now;
+                    if (diff >= -0.80 && diff <= 0.35 && Math.abs(diff) < bestAbs) {
+                        bestAbs = Math.abs(diff);
+                        candidate = n;
+                    }
+                }
+            }
+            String judge = (newScore - prevScore) >= 250 ? "PERFECT" : "GOOD";
+            if (candidate != null) {
+                int lane = candidate.getLane();
+                if (candidate instanceof RhythmGame.HoldNote) {
+                    ((RhythmGame.HoldNote) candidate).isHolding = true;
+                } else {
+                    candidate.markHitExternally();
+                }
+                Color rim = DarkStageTheme.FRET_RIM[lane % DarkStageTheme.FRET_RIM.length];
+                opponentHighway.triggerHitEffect(lane, opponent.getLanes(), judge, rim);
+            } else {
+                opponentHighway.triggerCallout(judge, DarkStageTheme.RED_TEXT);
+            }
+        }
+    }
+
+    private void handlePlayerInput(int key, boolean pressed) {
+        Integer lane = playerKeys.get(key);
+        if (lane == null || lane < 0 || lane >= playerHeld.length) {
             return;
         }
 
         if (pressed) {
-
             if (!playerHeld[lane]) {
-
                 playerHeld[lane] = true;
-
-                player.handlePress(lane, true);
-                playerLaneFlash[lane] =
-                        System.nanoTime() + HIT_FLASH_DURATION;
-
+                if (gameStarted && player != null) {
+                    player.handlePress(lane, true);
+                }
                 sendInputEvent("PRESS", lane);
             }
-
         } else {
-
             if (playerHeld[lane]) {
-
                 playerHeld[lane] = false;
-
-                // Input release lokal.
-                player.handleRelease(lane);
-
-                // Kirim release ke komputer lawan.
+                if (gameStarted && player != null) {
+                    player.handleRelease(lane);
+                }
                 sendInputEvent("RELEASE", lane);
             }
         }
     }
 
     private void updateBattle() {
-
         if (!networkReady || player == null) {
             repaint();
             return;
         }
 
-        long elapsed = System.currentTimeMillis() - countdownStart;
+        long elapsedMs = System.currentTimeMillis() - countdownStartMs;
 
-        if (!gameStarted && elapsed >= 3000) {
+        if (!gameStarted) {
 
-            player.start();
-            opponent.start();
-
-            gameStarted = true;
-
-            System.out.println("[MULTIPLAYER] Game dimulai.");
+            sendPlayerStatePeriodic();
+            if (elapsedMs >= 3000L) {
+                player.start();
+                opponent.start();
+                gameStarted = true;
+                sendHeartbeatForce();
+                System.out.println("[MULTIPLAYER] Battle dimulai!");
+            }
         }
 
         if (gameStarted) {
-
             player.update();
             opponent.update();
+            sendPlayerStatePeriodic();
 
-            sendPlayerState();
+            int diff = player.getScore() - opponentScore;
+            double target = Math.max(0.15, Math.min(0.85, 0.5 + (diff / 25000.0)));
+            displayedTugRatio += (target - displayedTugRatio) * 0.14;
 
             if (player.isFinished()) {
                 finishBattle();
@@ -389,88 +502,65 @@ public class MultiplayerGamePanel extends JPanel {
         repaint();
     }
 
-    private void sendPlayerState() {
-
-        if (udpClient == null || !udpClient.isRunning()) {
-            return;
-        }
-
-        int score = player.getScore();
-        int combo = player.getCombo();
-
-        if (score == lastSentScore && combo == lastSentCombo) {
-            return;
-        }
-
-        lastSentScore = score;
-        lastSentCombo = combo;
-
-        try {
-
-            udpClient.sendGameEvent(
-                    "STATE|" + score + "|" + combo);
-
-        } catch (IOException e) {
-
-            System.err.println(
-                    "[UDP] Gagal mengirim status: " + e.getMessage());
-        }
-    }
-
     private void finishBattle() {
-
-        if (resultShown) {
+        if (resultShown || player == null) {
             return;
         }
-
         resultShown = true;
         gameTimer.stop();
 
-        int myScore = player.getScore();
+        sendHeartbeatForce();
+        sendHeartbeatForce();
 
-        String result;
+        RhythmGame.ScoreManager sm = player.getScoreManager();
+        int myScore = sm.getScore();
+        int myMaxCombo = sm.getMaxCombo();
+        int myPerfect = sm.getPerfectCount();
+        int myGood = sm.getGoodCount();
+        int myMiss = sm.getMissCount();
+        double myAcc = sm.getAccuracy();
+        String myGrade = sm.computeGrade();
+        String songTitle = player.getSongTitle();
 
-        if (myScore > opponentScore) {
-            result = "SKOR KAMU LEBIH TINGGI!";
-        } else if (myScore < opponentScore) {
-            result = "SKOR LAWAN LEBIH TINGGI!";
-        } else {
-            result = "SKOR SEMENTARA SAMA!";
-        }
-
-        JOptionPane.showMessageDialog(
-                this,
-                "HASIL MULTIPLAYER\n\n" +
-                        "KAMU: " + myScore + "\n" +
-                        opponentName + ": " + opponentScore + "\n\n" +
-                        result,
-                "BATTLE RESULT",
-                JOptionPane.INFORMATION_MESSAGE);
+        int rivalScore = opponentScore;
+        int rivalMaxCombo = Math.max(opponentMaxCombo, opponentCombo);
+        String rivalUser = opponentName;
 
         stopBattle();
-        main.showPanel("ROOM_LOBBY");
+
+        Main.showMultiplayerResult(
+                songTitle,
+                myScore,
+                myMaxCombo,
+                myPerfect,
+                myGood,
+                myMiss,
+                myAcc,
+                myGrade,
+                rivalUser,
+                rivalScore,
+                rivalMaxCombo
+        );
     }
 
     public void stopBattle() {
-
         if (gameTimer != null) {
             gameTimer.stop();
         }
-
         if (player != null) {
             player.stop();
             player = null;
         }
-
         if (opponent != null) {
             opponent.stop();
             opponent = null;
         }
 
-        if (udpClient != null) {
-            udpClient.disconnect();
-            udpClient = null;
+        if (udpClient != null && udpListener != null) {
+            udpClient.removeMessageListener(udpListener);
         }
+        udpListener = null;
+        udpClient = null;
 
         gameStarted = false;
         networkReady = false;
@@ -479,526 +569,231 @@ public class MultiplayerGamePanel extends JPanel {
 
     @Override
     protected void paintComponent(Graphics g) {
-
         super.paintComponent(g);
-
         Graphics2D g2 = (Graphics2D) g.create();
-
-        g2.setRenderingHint(
-                RenderingHints.KEY_ANTIALIASING,
-                RenderingHints.VALUE_ANTIALIAS_ON
-        );
+        DarkStageTheme.enableQuality(g2);
 
         int w = getWidth();
         int h = getHeight();
         int half = w / 2;
 
-        // Background utama.
-        GradientPaint bg = new GradientPaint(
-                0, 0, new Color(8, 12, 30),
-                w, h, new Color(25, 10, 35)
-        );
+        DarkStageTheme.paintStageBackground(g2, w, h, backgroundImage, 0.28f);
 
-        g2.setPaint(bg);
-        g2.fillRect(0, 0, w, h);
+        g2.setColor(new Color(0x23, 0x28, 0x34));
+        g2.setStroke(new BasicStroke(1.5f));
+        g2.drawLine(half, 58, half, h - 16);
 
-        // Panel pemain kiri dan kanan.
-        g2.setColor(new Color(15, 35, 55, 210));
-        g2.fillRoundRect(12, 12, half - 22, h - 24, 22, 22);
+        if (player != null && opponent != null) {
+            double elapsedSec = networkReady
+                    ? (System.currentTimeMillis() - countdownStartMs) / 1000.0
+                    : 0.0;
+            double renderTime = gameStarted
+                    ? player.getAudioTime()
+                    : (networkReady ? (elapsedSec - 3.0) : -3.0);
 
-        g2.setColor(new Color(50, 20, 50, 210));
-        g2.fillRoundRect(half + 10, 12, half - 22, h - 24, 22, 22);
+            drawTopBattleBar(g2, w, renderTime);
 
-        // Garis pemisah.
-        g2.setColor(new Color(100, 220, 255, 150));
-        g2.setStroke(new BasicStroke(2));
-        g2.drawLine(half, 15, half, h - 15);
+            int lanes = player.getLanes();
+            String[] keys = Session.getKeyLabels(lanes);
 
-        if (player != null) {
-            drawLocalPlayer(g2, player, 0, half);
-            drawOpponent(g2, opponent, half, half);
-        }
+            int topY = Math.max(122, (int) (h * 0.19));
+            int botY = h - Math.max(54, (int) (h * 0.09));
+            int botW = Math.min((int) (half * 0.78), lanes == 5 ? 360 : 320);
 
-        // Countdown.
-        if (!gameStarted) {
-            drawCountdown(g2);
-        }
-
-        g2.dispose();
-    }
-
-    private void drawLocalPlayer(
-            Graphics2D g,
-            RhythmGame.GameEngine engine,
-            int offsetX,
-            int width) {
-
-        drawBattleSide(
-                g,
-                engine,
-                offsetX,
-                width,
-                "PLAYER 1",
-                new Color(0, 220, 255),
-                true
-        );
-    }
-
-    private void drawOpponent(
-            Graphics2D g,
-            RhythmGame.GameEngine engine,
-            int offsetX,
-            int width) {
-
-        drawBattleSide(
-                g,
-                engine,
-                offsetX,
-                width,
-                opponentName,
-                new Color(255, 80, 180),
-                false
-        );
-    }
-
-    
-    private void drawBattleSide(
-            Graphics2D g,
-            RhythmGame.GameEngine engine,
-            int offsetX,
-            int width,
-            String playerTitle,
-            Color accent,
-            boolean localPlayer) {
-
-        int lanes = engine != null ? engine.getLanes() : 4;
-
-        int boardTop = 165;
-        int boardBottom = HIT_Y;
-        int boardHeight = boardBottom - boardTop;
-
-        long now = System.nanoTime();
-
-        Graphics2D g2 = (Graphics2D) g.create();
-
-        // ==========================================
-        // HEADER PEMAIN
-        // ==========================================
-
-        g2.setFont(new Font("Arial", Font.BOLD, 23));
-        g2.setColor(accent);
-
-        drawCentered(g2, playerTitle, offsetX, 43, width);
-
-        g2.setFont(new Font("Arial", Font.BOLD, 11));
-
-        String status = localPlayer
-                ? (networkReady ? "● CONNECTED" : "● CONNECTING")
-                : (opponentConnected ? "● CONNECTED" : "● WAITING");
-
-        g2.setColor(localPlayer
-                ? (networkReady ? new Color(80, 255, 150) : Color.ORANGE)
-                : (opponentConnected ? new Color(80, 255, 150) : Color.ORANGE));
-
-        drawCentered(g2, status, offsetX, 65, width);
-
-        // ==========================================
-        // SCORE DAN COMBO
-        // ==========================================
-
-        int score = localPlayer
-                ? (engine != null ? engine.getScore() : 0)
-                : opponentScore;
-
-        int combo = localPlayer
-                ? (engine != null ? engine.getCombo() : 0)
-                : opponentCombo;
-
-        g2.setFont(new Font("Arial", Font.BOLD, 27));
-        g2.setColor(Color.WHITE);
-
-        drawCentered(
-                g2,
-                String.format("%,d", score),
-                offsetX,
-                105,
-                width
-        );
-
-        g2.setFont(new Font("Arial", Font.BOLD, 14));
-        g2.setColor(accent);
-
-        drawCentered(
-                g2,
-                combo + " COMBO",
-                offsetX,
-                130,
-                width
-        );
-
-        // ==========================================
-        // LANE DIMENSIONS
-        // ==========================================
-
-        int laneWidth = Math.min(65, (width - 36) / lanes);
-
-        int startX = offsetX + (width - laneWidth * lanes) / 2;
-
-        // Batasi gambar agar note tidak keluar dari area permainan.
-        g2.clipRect(
-                offsetX + 8,
-                boardTop,
-                width - 16,
-                boardHeight + 45
-        );
-
-        // ==========================================
-        // BACKGROUND LANE
-        // ==========================================
-
-        for (int i = 0; i < lanes; i++) {
-
-            int x = startX + i * laneWidth;
-
-            Color laneColor = laneColors[i % laneColors.length];
-
-            boolean held = localPlayer
-                    ? (i < playerHeld.length && playerHeld[i])
-                    : (i < opponentHeld.length && opponentHeld[i]);
-
-            long flashUntil = localPlayer
-                    ? playerLaneFlash[i]
-                    : opponentLaneFlash[i];
-
-            boolean flashing = now < flashUntil;
-
-            // Warna dasar lane.
-            g2.setColor(new Color(255, 255, 255, 12));
-
-            g2.fillRoundRect(
-                    x + 2,
-                    boardTop,
-                    laneWidth - 4,
-                    boardHeight,
-                    8,
-                    8
-            );
-
-            // Efek saat tombol ditekan.
-            if (held || flashing) {
-
-                int alpha = held ? 75 : 110;
-
-                g2.setColor(new Color(
-                        laneColor.getRed(),
-                        laneColor.getGreen(),
-                        laneColor.getBlue(),
-                        alpha
-                ));
-
-                g2.fillRoundRect(
-                        x + 2,
-                        boardTop,
-                        laneWidth - 4,
-                        boardHeight,
-                        8,
-                        8
-                );
-            }
-
-            // Garis pembatas lane.
-            g2.setColor(new Color(
-                    laneColor.getRed(),
-                    laneColor.getGreen(),
-                    laneColor.getBlue(),
-                    110
-            ));
-
-            g2.setStroke(new BasicStroke(1.2f));
-
-            g2.drawRoundRect(
-                    x + 2,
-                    boardTop,
-                    laneWidth - 4,
-                    boardHeight,
-                    8,
-                    8
-            );
-        }
-
-        // ==========================================
-        // NOTE RENDERING
-        // ==========================================
-
-        if (engine != null && gameStarted) {
-
-            double currentTime = engine.getAudioTime();
-            double approachTime = engine.getApproachTime();
-
-            if (approachTime > 0) {
-
-                double speed = boardHeight / approachTime;
-
-                for (RhythmGame.Note note : engine.getNotes()) {
-
-                    if (note.isMissed() || note.isHit()) {
-                        continue;
-                    }
-
-                    int lane = note.getLane();
-
-                    if (lane < 0 || lane >= lanes) {
-                        continue;
-                    }
-
-                    double timeDiff = note.getTime() - currentTime;
-
-                    if (!(note instanceof RhythmGame.HoldNote)
-                            && (timeDiff > approachTime || timeDiff < -1.0)) {
-                        continue;
-                    }
-
-                    int x = startX + lane * laneWidth;
-
-                    int y = (int) (HIT_Y - timeDiff * speed);
-
-                    Color noteColor = laneColors[lane % laneColors.length];
-
-                    // ==================================
-                    // HOLD NOTE
-                    // ==================================
-
-                    if (note instanceof RhythmGame.HoldNote) {
-
-                        RhythmGame.HoldNote hold =
-                                (RhythmGame.HoldNote) note;
-
-                        int tailLength = (int) (hold.getLength() * speed);
-
-                        int tailY = y - tailLength;
-
-                        // Jika sedang ditahan, kepala note
-                        // tetap berada di garis judgement.
-                        if (hold.isHolding) {
-
-                            y = HIT_Y;
-
-                            double endTime =
-                                    hold.getTime() + hold.getLength();
-
-                            double remainingTime = endTime - currentTime;
-
-                            tailLength = Math.max(
-                                    0,
-                                    (int) (remainingTime * speed)
-                            );
-
-                            tailY = y - tailLength;
-                        }
-
-                        // Badan Hold Note.
-                        if (tailLength > 0) {
-
-                            // Glow badan Hold Note.
-                            g2.setColor(new Color(
-                                    noteColor.getRed(),
-                                    noteColor.getGreen(),
-                                    noteColor.getBlue(),
-                                    65
-                            ));
-
-                            g2.fillRoundRect(
-                                    x + 9,
-                                    tailY - 3,
-                                    laneWidth - 18,
-                                    tailLength + 6,
-                                    12,
-                                    12
-                            );
-
-                            // Badan utama.
-                            g2.setColor(noteColor.darker());
-
-                            g2.fillRoundRect(
-                                    x + 13,
-                                    tailY,
-                                    laneWidth - 26,
-                                    tailLength,
-                                    8,
-                                    8
-                            );
-
-                            // Garis badan.
-                            g2.setColor(noteColor);
-
-                            g2.setStroke(new BasicStroke(2));
-
-                            g2.drawRoundRect(
-                                    x + 13,
-                                    tailY,
-                                    laneWidth - 26,
-                                    tailLength,
-                                    8,
-                                    8
-                            );
-                        }
-                    }
-
-                    // ==================================
-                    // GLOW KEPALA NOTE
-                    // ==================================
-
-                    g2.setColor(new Color(
-                            noteColor.getRed(),
-                            noteColor.getGreen(),
-                            noteColor.getBlue(),
-                            75
-                    ));
-
-                    g2.fillRoundRect(
-                            x,
-                            y - 15,
-                            laneWidth,
-                            30,
-                            12,
-                            12
-                    );
-
-                    // ==================================
-                    // KEPALA NOTE
-                    // ==================================
-
-                    g2.setColor(noteColor);
-
-                    g2.fillRoundRect(
-                            x + 7,
-                            y - 9,
-                            laneWidth - 14,
-                            18,
-                            8,
-                            8
-                    );
-
-                    g2.setColor(Color.WHITE);
-
-                    g2.setStroke(new BasicStroke(1.5f));
-
-                    g2.drawRoundRect(
-                            x + 7,
-                            y - 9,
-                            laneWidth - 14,
-                            18,
-                            8,
-                            8
-                    );
-                }
-            }
-        }
-
-        // ==========================================
-        // JUDGEMENT LINE
-        // ==========================================
-
-        g2.setColor(new Color(
-                accent.getRed(),
-                accent.getGreen(),
-                accent.getBlue(),
-                70
-        ));
-
-        g2.fillRoundRect(
-                startX,
-                HIT_Y - 5,
-                laneWidth * lanes,
-                10,
-                8,
-                8
-        );
-
-        g2.setColor(accent);
-
-        g2.setStroke(new BasicStroke(2.5f));
-
-        g2.drawLine(
-                startX,
-                HIT_Y,
-                startX + laneWidth * lanes,
-                HIT_Y
-        );
-
-        // ==========================================
-        // KEY INDICATOR
-        // ==========================================
-
-        String[] keys = {"S", "D", "J", "K", "L"};
-
-        for (int i = 0; i < lanes; i++) {
-
-            int x = startX + i * laneWidth;
-
-            boolean held = localPlayer
-                    ? (i < playerHeld.length && playerHeld[i])
-                    : (i < opponentHeld.length && opponentHeld[i]);
-
-            g2.setColor(held ? accent : new Color(35, 40, 55));
-
-            g2.fillRoundRect(
-                    x + 7,
-                    HIT_Y + 12,
-                    laneWidth - 14,
-                    28,
-                    8,
-                    8
-            );
-
-            g2.setColor(held ? Color.WHITE : accent);
-
-            g2.setFont(new Font("Arial", Font.BOLD, 14));
-
-            drawCentered(
+            drawPlayerHeader(
                     g2,
-                    keys[i],
-                    x,
-                    HIT_Y + 32,
-                    laneWidth
+                    20,
+                    54,
+                    half - 34,
+                    "YOU  •  " + Session.username,
+                    networkReady ? "● LIVE" : "● SYNCING",
+                    player.getScore(),
+                    player.getCombo(),
+                    player.getScoreManager().getMultiplier(),
+                    true
             );
+
+            playerHighway.render(
+                    g2,
+                    half / 2,
+                    botW,
+                    topY,
+                    botY,
+                    lanes,
+                    DarkStageTheme.BLUE_BORDER,
+                    playerHeld,
+                    keys,
+                    player.getNotes(),
+                    renderTime,
+                    player.getApproachTime()
+            );
+
+            drawPlayerHeader(
+                    g2,
+                    half + 14,
+                    54,
+                    half - 34,
+                    opponentName + "  •  RIVAL",
+                    opponentConnected ? "● LIVE" : "● WAITING",
+                    opponentScore,
+                    opponentCombo,
+                    Math.min(4, 1 + (opponentCombo / 10)),
+                    false
+            );
+
+            opponentHighway.render(
+                    g2,
+                    half + half / 2,
+                    botW,
+                    topY,
+                    botY,
+                    lanes,
+                    DarkStageTheme.RED_BORDER,
+                    opponentHeld,
+                    keys,
+                    opponent.getNotes(),
+                    renderTime,
+                    opponent.getApproachTime()
+            );
+        }
+
+        if (!gameStarted) {
+            drawBattleCountdown(g2, w, h);
         }
 
         g2.dispose();
     }
 
+    private void drawTopBattleBar(Graphics2D g2, int w, double renderTime) {
 
-    private void drawCountdown(Graphics2D g) {
+        double dur = Math.max(1.0, player.getDurationSeconds());
+        double cur = Math.max(0.0, Math.min(dur, renderTime));
+        g2.setColor(new Color(0x18, 0x1C, 0x24));
+        g2.fillRect(0, 0, w, 4);
+        g2.setColor(DarkStageTheme.BLUE_BORDER);
+        g2.fillRect(0, 0, (int) ((cur / dur) * w), 4);
 
-        if (!networkReady) {
-            return;
+        int barW = Math.min(540, w - 48);
+        int barX = (w - barW) / 2;
+        int barY = 12;
+        int barH = 28;
+
+        DarkStageTheme.drawPlaque(
+                g2, barX, barY, barW, barH, 7,
+                DarkStageTheme.CARD_BG, DarkStageTheme.CARD_BORDER, true
+        );
+
+        int innerW = barW - 12;
+        int leftW = (int) (innerW * displayedTugRatio);
+        int rightW = innerW - leftW;
+
+        g2.setColor(DarkStageTheme.BLUE_BTN);
+        g2.fillRect(barX + 6, barY + 6, leftW, barH - 12);
+
+        g2.setColor(DarkStageTheme.RED_BTN);
+        g2.fillRect(barX + 6 + leftW, barY + 6, rightW, barH - 12);
+
+        int pinX = barX + 6 + leftW;
+        g2.setColor(DarkStageTheme.TEXT_MAIN);
+        g2.fillRect(pinX - 2, barY + 3, 4, barH - 6);
+
+        int lead = player.getScore() - opponentScore;
+        String leadLabel;
+        if (lead > 0) {
+            leadLabel = "LEAD +" + String.format("%,d", lead);
+        } else if (lead < 0) {
+            leadLabel = "BEHIND " + String.format("%,d", lead);
+        } else {
+            leadLabel = "EVEN MATCH";
         }
-
-        double elapsed = (System.currentTimeMillis() - countdownStart) / 1000.0;
-
-        int number = 3 - (int) elapsed;
-
-        String text = number > 0
-                ? String.valueOf(number)
-                : "START!";
-
-        g.setFont(new Font("Arial", Font.BOLD, 90));
-        g.setColor(Color.YELLOW);
-
-        drawCentered(g, text, 0, 300, getWidth());
+        g2.setFont(DarkStageTheme.FONT_MONO_SM);
+        g2.setColor(DarkStageTheme.TEXT_MAIN);
+        DarkStageTheme.drawCenteredString(g2, leadLabel, barX, barY + 19, barW);
     }
 
-    private void drawCentered(
-            Graphics2D g,
-            String text,
+    private void drawPlayerHeader(
+            Graphics2D g2,
             int x,
             int y,
-            int width) {
+            int w,
+            String nameLabel,
+            String statusText,
+            int score,
+            int combo,
+            int multiplier,
+            boolean isLocal) {
 
-        FontMetrics fm = g.getFontMetrics();
+        int h = 58;
+        Color fill = isLocal ? DarkStageTheme.BLUE_FILL : DarkStageTheme.RED_FILL;
+        Color border = isLocal ? DarkStageTheme.BLUE_BORDER : DarkStageTheme.RED_BORDER;
+        Color accentText = isLocal ? DarkStageTheme.BLUE_TEXT : DarkStageTheme.RED_TEXT;
 
-        int textX = x + (width - fm.stringWidth(text)) / 2;
+        DarkStageTheme.drawPlaque(g2, x, y, w, h, 8, fill, border, true);
 
-        g.drawString(text, textX, y);
+        if (isLocal) {
+            g2.setFont(DarkStageTheme.FONT_BODY_BOLD);
+            g2.setColor(accentText);
+            g2.drawString(nameLabel, x + 16, y + 22);
+
+            g2.setFont(DarkStageTheme.FONT_MONO_SM);
+            g2.setColor(networkReady ? DarkStageTheme.GREEN_TEXT : DarkStageTheme.AMBER_TEXT);
+            g2.drawString(statusText, x + 16, y + 44);
+
+            g2.setFont(DarkStageTheme.FONT_MONO_LG);
+            g2.setColor(DarkStageTheme.TEXT_MAIN);
+            String scStr = String.format("%,d", score);
+            FontMetrics fmS = g2.getFontMetrics();
+            g2.drawString(scStr, x + w - 16 - fmS.stringWidth(scStr), y + 26);
+
+            g2.setFont(DarkStageTheme.FONT_MONO_SM);
+            g2.setColor(accentText);
+            String cbStr = combo + " COMBO  [" + multiplier + "X]";
+            FontMetrics fmC = g2.getFontMetrics();
+            g2.drawString(cbStr, x + w - 16 - fmC.stringWidth(cbStr), y + 46);
+        } else {
+
+            g2.setFont(DarkStageTheme.FONT_MONO_LG);
+            g2.setColor(DarkStageTheme.TEXT_MAIN);
+            g2.drawString(String.format("%,d", score), x + 16, y + 26);
+
+            g2.setFont(DarkStageTheme.FONT_MONO_SM);
+            g2.setColor(accentText);
+            g2.drawString("[" + multiplier + "X]  " + combo + " COMBO", x + 16, y + 46);
+
+            g2.setFont(DarkStageTheme.FONT_BODY_BOLD);
+            g2.setColor(accentText);
+            FontMetrics fmN = g2.getFontMetrics();
+            g2.drawString(nameLabel, x + w - 16 - fmN.stringWidth(nameLabel), y + 22);
+
+            g2.setFont(DarkStageTheme.FONT_MONO_SM);
+            g2.setColor(opponentConnected ? DarkStageTheme.GREEN_TEXT : DarkStageTheme.AMBER_TEXT);
+            FontMetrics fmSt = g2.getFontMetrics();
+            g2.drawString(statusText, x + w - 16 - fmSt.stringWidth(statusText), y + 44);
+        }
+    }
+
+    private void drawBattleCountdown(Graphics2D g2, int w, int h) {
+        String label;
+        if (!networkReady) {
+            label = "SYNCING...";
+        } else {
+            double elapsed = (System.currentTimeMillis() - countdownStartMs) / 1000.0;
+            int number = 3 - (int) elapsed;
+            label = number > 0 ? String.valueOf(number) : "BATTLE!";
+        }
+
+        int boxW = 220;
+        int boxH = 86;
+        int bx = (w - boxW) / 2;
+        int by = h / 2 - 50;
+
+        DarkStageTheme.drawPlaque(
+                g2, bx, by, boxW, boxH, 10,
+                new Color(16, 19, 26, 235), DarkStageTheme.BLUE_BORDER, true
+        );
+
+        g2.setFont(new Font("Monospaced", Font.BOLD, networkReady ? 44 : 24));
+        g2.setColor(DarkStageTheme.TEXT_MAIN);
+        DarkStageTheme.drawCenteredString(g2, label, bx, by + (networkReady ? 58 : 52), boxW);
     }
 }

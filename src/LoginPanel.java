@@ -1,174 +1,200 @@
 import java.awt.*;
+import java.io.File;
 import javax.swing.*;
-import com.google.gson.JsonObject;
-import java.util.concurrent.ExecutionException;
+import javax.swing.border.EmptyBorder;
 
 public class LoginPanel extends JPanel {
 
     private final Main main;
-    private JTextField usernameField;
-    private JPasswordField passwordField;
+    private final DarkStageTheme.StageTextField serverField;
+    private final DarkStageTheme.StageTextField usernameField;
+    private final DarkStageTheme.StagePasswordField passwordField;
+    private final DarkStageTheme.StageButton loginBtn;
+    private final DarkStageTheme.StageButton registerBtn;
+    private final JLabel statusLabel;
     private Image backgroundImage;
 
     public LoginPanel(Main main) {
         this.main = main;
-        setLayout(new GridBagLayout()); 
+        setLayout(new GridBagLayout());
+        setBackground(DarkStageTheme.BG_BOT);
+        backgroundImage = DarkStageTheme.getDuelStageArt();
+
+        JPanel card = new JPanel(new GridBagLayout()) {
+            @Override
+            protected void paintComponent(Graphics g) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                DarkStageTheme.enableQuality(g2);
+                DarkStageTheme.drawPlaque(
+                        g2, 0, 0, getWidth() - 5, getHeight() - 5, 12,
+                        DarkStageTheme.CARD_BG, DarkStageTheme.CARD_BORDER, true
+                );
+                g2.dispose();
+            }
+        };
+        card.setOpaque(false);
+        card.setPreferredSize(new Dimension(440, 470));
+        card.setBorder(new EmptyBorder(28, 36, 28, 36));
+
         GridBagConstraints gbc = new GridBagConstraints();
-
-        // === LOAD BACKGROUND ===
-            backgroundImage = new ImageIcon("beatmaps/MainAmba.png").getImage(); 
-    
-
-        gbc.insets = new Insets(10, 10, 10, 10);
+        gbc.gridx = 0;
         gbc.fill = GridBagConstraints.HORIZONTAL;
-        
-        // TITLE
-        JLabel title = new JLabel("LOGIN", SwingConstants.CENTER);
-        title.setFont(new Font("Poppins", Font.BOLD, 40));
-        title.setForeground(Color.CYAN);
-        gbc.gridx = 0; gbc.gridy = 0; gbc.gridwidth = 2;
-        add(title, gbc);
+        gbc.weightx = 1.0;
 
-        // USERNAME
-        JLabel userLabel = new JLabel("Username:");
-        userLabel.setFont(new Font("Arial", Font.BOLD, 16));
-        userLabel.setForeground(Color.WHITE);
-        gbc.gridy = 1; gbc.gridwidth = 1;
-        add(userLabel, gbc);
+        JLabel tag = new JLabel("ONLINE RHYTHM BATTLE", SwingConstants.CENTER);
+        tag.setFont(DarkStageTheme.FONT_MONO_SM);
+        tag.setForeground(DarkStageTheme.BLUE_TEXT);
+        gbc.gridy = 0;
+        gbc.insets = new Insets(0, 0, 4, 0);
+        card.add(tag, gbc);
 
-        usernameField = new JTextField(15);
-        usernameField.setFont(new Font("Arial", Font.PLAIN, 16));
-        gbc.gridx = 1;
-        add(usernameField, gbc);
+        JLabel title = new JLabel("AMBATUSONG", SwingConstants.CENTER);
+        title.setFont(DarkStageTheme.FONT_TITLE);
+        title.setForeground(DarkStageTheme.TEXT_MAIN);
+        gbc.gridy = 1;
+        gbc.insets = new Insets(0, 0, 22, 0);
+        card.add(title, gbc);
 
-        // PASSWORD
-        JLabel passLabel = new JLabel("Password:");
-        passLabel.setFont(new Font("Arial", Font.BOLD, 16));
-        passLabel.setForeground(Color.WHITE);
-        gbc.gridx = 0; gbc.gridy = 2;
-        add(passLabel, gbc);
+        card.add(createFieldLabel("SERVER HOST / IP (TCP 5000 • UDP 5001)"), constraintsAt(gbc, 2, new Insets(0, 0, 5, 0)));
+        serverField = new DarkStageTheme.StageTextField(20);
+        serverField.setText(Session.serverHost);
+        serverField.setFont(DarkStageTheme.FONT_MONO_MD);
+        card.add(serverField, constraintsAt(gbc, 3, new Insets(0, 0, 14, 0)));
 
-        passwordField = new JPasswordField(15);
-        passwordField.setFont(new Font("Arial", Font.PLAIN, 16));
-        gbc.gridx = 1;
-        add(passwordField, gbc);
+        card.add(createFieldLabel("USERNAME"), constraintsAt(gbc, 4, new Insets(0, 0, 5, 0)));
+        usernameField = new DarkStageTheme.StageTextField(20);
+        card.add(usernameField, constraintsAt(gbc, 5, new Insets(0, 0, 14, 0)));
 
-        // BUTTONS PANEL
-        JPanel btnPanel = new JPanel(new GridLayout(1, 2, 10, 0));
-        btnPanel.setOpaque(false);
+        card.add(createFieldLabel("PASSWORD"), constraintsAt(gbc, 6, new Insets(0, 0, 5, 0)));
+        passwordField = new DarkStageTheme.StagePasswordField(20);
+        passwordField.addActionListener(e -> doLogin());
+        usernameField.addActionListener(e -> passwordField.requestFocusInWindow());
+        card.add(passwordField, constraintsAt(gbc, 7, new Insets(0, 0, 14, 0)));
 
-        JButton loginBtn = new JButton("Login");
-        styleButton(loginBtn, new Color(50, 200, 50));
+        statusLabel = new JLabel(" ", SwingConstants.CENTER);
+        statusLabel.setFont(DarkStageTheme.FONT_MONO_SM);
+        statusLabel.setForeground(DarkStageTheme.TEXT_MUTED);
+        card.add(statusLabel, constraintsAt(gbc, 8, new Insets(0, 0, 14, 0)));
+
+        JPanel btnRow = new JPanel(new GridLayout(1, 2, 12, 0));
+        btnRow.setOpaque(false);
+
+        loginBtn = new DarkStageTheme.StageButton("SIGN IN");
+        loginBtn.setPreferredSize(new Dimension(160, 44));
         loginBtn.addActionListener(e -> doLogin());
 
-        JButton registerBtn = new JButton("Register");
-        styleButton(registerBtn, new Color(50, 100, 200));
+        registerBtn = DarkStageTheme.StageButton.createSecondary("REGISTER");
+        registerBtn.setPreferredSize(new Dimension(160, 44));
         registerBtn.addActionListener(e -> main.showPanel("REGISTER"));
 
-        btnPanel.add(loginBtn);
-        btnPanel.add(registerBtn);
+        btnRow.add(loginBtn);
+        btnRow.add(registerBtn);
+        card.add(btnRow, constraintsAt(gbc, 9, new Insets(2, 0, 0, 0)));
 
-        gbc.gridx = 0; gbc.gridy = 3; gbc.gridwidth = 2; gbc.insets = new Insets(30, 10, 10, 10);
-        add(btnPanel, gbc);
+        add(card);
     }
 
-    private void styleButton(JButton btn, Color bg) {
-        btn.setFont(new Font("Arial", Font.BOLD, 14));
-        btn.setBackground(bg);
-        btn.setForeground(Color.WHITE);
-        btn.setFocusPainted(false);
-        btn.setPreferredSize(new Dimension(100, 40));
+    private JLabel createFieldLabel(String text) {
+        JLabel lbl = new JLabel(text);
+        lbl.setFont(DarkStageTheme.FONT_MONO_SM);
+        lbl.setForeground(DarkStageTheme.TEXT_MUTED);
+        return lbl;
+    }
+
+    private GridBagConstraints constraintsAt(GridBagConstraints base, int y, Insets insets) {
+        GridBagConstraints c = (GridBagConstraints) base.clone();
+        c.gridy = y;
+        c.insets = insets;
+        return c;
+    }
+
+    public void refreshFields() {
+        serverField.setText(Session.serverHost);
+        passwordField.setText("");
+        statusLabel.setText(" ");
+        setControlsEnabled(true);
+    }
+
+    private void setControlsEnabled(boolean enabled) {
+        loginBtn.setEnabled(enabled);
+        registerBtn.setEnabled(enabled);
+        usernameField.setEnabled(enabled);
+        passwordField.setEnabled(enabled);
+        serverField.setEnabled(enabled);
+    }
+
+    private void showStatus(String msg, Color color) {
+        statusLabel.setForeground(color);
+        statusLabel.setText(msg);
     }
 
     @Override
     protected void paintComponent(Graphics g) {
         super.paintComponent(g);
-        if (backgroundImage != null) {
-            g.drawImage(backgroundImage, 0, 0, getWidth(), getHeight(), this);
-            g.setColor(new Color(0, 0, 0, 150)); // Gelapkan background
-            g.fillRect(0, 0, getWidth(), getHeight());
-        }
+        Graphics2D g2 = (Graphics2D) g.create();
+        DarkStageTheme.enableQuality(g2);
+        DarkStageTheme.paintStageBackground(g2, getWidth(), getHeight(), backgroundImage, 0.58f);
+        g2.dispose();
     }
 
     private void doLogin() {
+        String host = serverField.getText().trim();
         String user = usernameField.getText().trim();
         String pass = new String(passwordField.getPassword());
 
+        if (host.isEmpty()) {
+            showStatus("Server IP tidak boleh kosong.", DarkStageTheme.RED_TEXT);
+            return;
+        }
         if (user.isEmpty() || pass.isEmpty()) {
-            JOptionPane.showMessageDialog(
-                    this,
-                    "Username / Password tidak boleh kosong!"
-            );
+            showStatus("Username dan Password wajib diisi.", DarkStageTheme.RED_TEXT);
+            return;
+        }
+        if (user.contains("|") || pass.contains("|") || user.contains("\n") || pass.contains("\n")) {
+            showStatus("Karakter '|' tidak diizinkan.", DarkStageTheme.RED_TEXT);
             return;
         }
 
-        if (user.contains("|") || pass.contains("|")
-                || user.contains("\n") || pass.contains("\n")) {
-            JOptionPane.showMessageDialog(
-                    this,
-                    "Username atau password mengandung karakter yang tidak valid."
-            );
-            return;
-        }
+        Session.setServerHost(host);
+        setControlsEnabled(false);
+        showStatus("Menghubungkan ke " + Session.serverHost + ":" + Session.tcpPort + "...", DarkStageTheme.BLUE_TEXT);
 
         SwingWorker<String, Void> worker = new SwingWorker<>() {
-
             @Override
             protected String doInBackground() throws Exception {
-
                 TcpClient client = TcpClient.getInstance();
-
-                // Sesuaikan IP dan port dengan server temanmu
-                client.connect("100.101.38.13", 5000);
-
-                return client.sendAndReceive(
-                        "LOGIN|" + user + "|" + pass
-                );
+                client.connect(Session.serverHost, Session.tcpPort);
+                return client.sendAndReceive("LOGIN|" + user + "|" + pass);
             }
 
             @Override
             protected void done() {
+                setControlsEnabled(true);
                 try {
                     String response = get();
                     System.out.println("[DEBUG LOGIN] Respons server: [" + response + "]");
 
-                    if (response.startsWith("LOGIN_SUCCESS|")) {
-
+                    if (response != null && response.startsWith("LOGIN_SUCCESS|")) {
                         String[] parts = response.split("\\|", 3);
-
                         if (parts.length != 3) {
-                            throw new Exception("Format respons login tidak valid.");
+                            throw new Exception("Format respons server tidak dikenali.");
                         }
-
-                        int id = Integer.parseInt(parts[1]);
-                        String username = parts[2];
-
+                        int id = Integer.parseInt(parts[1].trim());
+                        String username = parts[2].trim();
                         Session.login(id, username, null);
-
-                        JOptionPane.showMessageDialog(
-                                LoginPanel.this,
-                                "Login berhasil! Selamat bermain, " + username
-                        );
-
+                        showStatus("Login berhasil.", DarkStageTheme.GREEN_TEXT);
                         main.onLoginSuccess(username);
-
                     } else {
-                        JOptionPane.showMessageDialog(
-                                LoginPanel.this,
-                                "Login gagal: " + response
-                        );
+                        String detail = response != null ? response.replace("LOGIN_FAILED|", "") : "Unknown";
+                        showStatus("Login gagal: " + detail, DarkStageTheme.RED_TEXT);
                     }
-
                 } catch (Exception ex) {
-                    JOptionPane.showMessageDialog(
-                            LoginPanel.this,
-                            "Gagal terhubung ke server: " + ex.getMessage()
-                    );
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    showStatus("Gagal terhubung: " + cause.getMessage(), DarkStageTheme.RED_TEXT);
                 }
             }
         };
 
         worker.execute();
     }
-
 }
