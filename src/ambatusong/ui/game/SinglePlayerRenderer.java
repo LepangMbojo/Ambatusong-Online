@@ -11,7 +11,6 @@ import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.util.function.IntPredicate;
 
-/** Menggambar layar permainan single player. */
 public class SinglePlayerRenderer {
 
     public static final double INTRO_SECONDS = 3.0;
@@ -31,11 +30,6 @@ public class SinglePlayerRenderer {
         this.hitY = height - 90;
     }
 
-    /**
-     * @param lanePressed  lane yang sedang ditekan pemain
-     * @param showNotes    false selama intro
-     * @param introElapsed detik sejak intro dimulai
-     */
     public void render(Graphics2D g, GameEngine engine, IntPredicate lanePressed,
                        boolean showNotes, double introElapsed,
                        int panelWidth, int panelHeight) {
@@ -116,8 +110,8 @@ public class SinglePlayerRenderer {
         g.drawString("Combo: " + engine.getCombo(), 20, 60);
     }
 
-    /** Teks "AMBA" - "TU" - "SONG", masing-masing satu detik. */
-    private void drawIntro(Graphics2D g, double elapsed, int w, int h) {
+    // AMBA - TU - SONG, satu kata per detik (dipakai juga di battle)
+    static void drawIntro(Graphics2D g, double elapsed, int w, int h) {
         if (elapsed < 0 || elapsed >= INTRO_SECONDS) {
             return;
         }

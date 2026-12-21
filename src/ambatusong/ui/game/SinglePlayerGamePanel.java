@@ -20,10 +20,6 @@ import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
-/**
- * Halaman permainan single player: menjalankan game loop,
- * meneruskan input ke GameEngine, dan menggambar lewat SinglePlayerRenderer.
- */
 public class SinglePlayerGamePanel extends JPanel implements Runnable, ScreenLifecycle {
 
     private final Navigator navigator;
@@ -46,10 +42,7 @@ public class SinglePlayerGamePanel extends JPanel implements Runnable, ScreenLif
         setFocusable(true);
     }
 
-    // ==========================================
-    // LIFECYCLE
-    // ==========================================
-
+    // mulai lagu single player, ada intro 3 detik dulu
     public void start(String beatmapPath) {
         stopGame();
 
@@ -119,7 +112,7 @@ public class SinglePlayerGamePanel extends JPanel implements Runnable, ScreenLif
         });
     }
 
-    /** Dipanggil dari thread game ketika lagu selesai. */
+    // lagu selesai -> pindah ke halaman result
     private void onGameFinished(GameEngine finished) {
         SwingUtilities.invokeLater(() -> navigator.showResult(
                 finished.getScore(),
@@ -128,10 +121,7 @@ public class SinglePlayerGamePanel extends JPanel implements Runnable, ScreenLif
         ));
     }
 
-    // ==========================================
-    // GAME LOOP
-    // ==========================================
-
+    // game loop single player
     @Override
     public void run() {
         introStartTime = System.currentTimeMillis();
@@ -156,10 +146,6 @@ public class SinglePlayerGamePanel extends JPanel implements Runnable, ScreenLif
     private double introElapsed() {
         return (System.currentTimeMillis() - introStartTime) / 1000.0;
     }
-
-    // ==========================================
-    // RENDER
-    // ==========================================
 
     @Override
     protected void paintComponent(Graphics g) {

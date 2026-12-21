@@ -5,15 +5,12 @@ import java.util.concurrent.ExecutionException;
 import java.util.function.Consumer;
 import javax.swing.SwingWorker;
 
-/**
- * Menjalankan pekerjaan (biasanya jaringan) di background thread,
- * lalu memanggil callback di UI thread.
- */
 public final class Async {
 
     private Async() {
     }
 
+    // jalanin task di background
     public static <T> void run(Callable<T> task,
                                Consumer<T> onSuccess,
                                Consumer<Exception> onError) {

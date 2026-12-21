@@ -9,10 +9,8 @@ import java.io.File;
 import java.io.IOException;
 import java.util.function.Consumer;
 
-/** Operasi room multiplayer: buat, gabung, keluar, mulai game, kanal UDP. */
 public class RoomService {
 
-    /** Pesan push dari server untuk room. Dipanggil dari thread jaringan. */
     public interface RoomEventListener {
         void onRoomUpdate(RoomState state);
 
@@ -34,11 +32,6 @@ public class RoomService {
         return tcp.isConnected();
     }
 
-    // ==========================================
-    // REQUEST (dipanggil di background thread)
-    // ==========================================
-
-    /** @return ID room yang dibuat. */
     public String createRoom() throws IOException, ServerRejectedException {
         ensureConnected();
         String response = tcp.sendAndReceive(Protocol.CREATE_ROOM);
@@ -46,7 +39,6 @@ public class RoomService {
         return parseRoomId(response, Protocol.ROOM_CREATED);
     }
 
-    /** @return ID room yang dimasuki. */
     public String joinRoom(String roomId)
             throws IOException, ServerRejectedException {
         ensureConnected();
@@ -61,7 +53,6 @@ public class RoomService {
         return tcp.sendAndReceive(Protocol.LEAVE_ROOM);
     }
 
-    /** @return pesan error untuk ditampilkan, atau null bila ID valid. */
     public String validateRoomId(String roomId) {
         if (!roomId.matches("\\d+")) {
             return "Room ID harus berupa angka.";
@@ -69,10 +60,6 @@ public class RoomService {
         return null;
     }
 
-    /**
-     * Meminta token UDP lewat TCP, lalu membuka dan mendaftarkan kanal UDP.
-     * Listener dipasang sebelum registrasi agar tidak ada pesan yang terlewat.
-     */
     public UdpClient openUdpChannel(Consumer<String> listener)
             throws IOException {
 
@@ -111,7 +98,6 @@ public class RoomService {
         return udp;
     }
 
-    /** Host meminta server memulai lagu untuk semua pemain di room. */
     public boolean sendStartGame(String beatmapPath) {
         String beatmapName = new File(beatmapPath).getName();
 
@@ -132,15 +118,6 @@ public class RoomService {
         }
     }
 
-    // ==========================================
-    // PUSH EVENT
-    // ==========================================
-
-    /**
-     * Mendengarkan pesan push room dari server.
-     *
-     * @return aksi untuk berhenti mendengarkan
-     */
     public Runnable subscribe(RoomEventListener listener) {
         Consumer<String> consumer = message -> dispatch(message, listener);
         tcp.addMessageListener(consumer);
@@ -168,9 +145,7 @@ public class RoomService {
         }
     }
 
-    /**
-     * Format: ROOM_UPDATE|roomId|playerCount|maxPlayers|hostId|id:nama,id:nama
-     */
+    // ubah pesan ROOM_UPDATE jadi RoomState
     static RoomState parseRoomUpdate(String message) {
         String[] parts = Protocol.split(message, 6);
 
@@ -213,10 +188,6 @@ public class RoomService {
             throw new IllegalArgumentException(e.getMessage(), e);
         }
     }
-
-    // ==========================================
-    // HELPER
-    // ==========================================
 
     private void ensureConnected() throws IOException {
         if (!tcp.isConnected()) {

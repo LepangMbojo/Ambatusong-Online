@@ -12,10 +12,6 @@ import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
 import javax.sound.sampled.DataLine;
 
-/**
- * Pemutar efek suara pendek. Tiap efek punya beberapa Clip
- * agar suara yang sama bisa diputar bertumpuk.
- */
 public final class SoundEffects {
 
     private static final int POOL_SIZE = 4;
@@ -25,7 +21,7 @@ public final class SoundEffects {
     private SoundEffects() {
     }
 
-    /** Memuat semua efek sekali saja; panggilan berikutnya diabaikan. */
+    // load semua sfx sekali di awal, panggilan berikutnya di-skip
     public static synchronized void loadAll() {
         if (loaded) {
             return;
@@ -66,6 +62,7 @@ public final class SoundEffects {
         }
     }
 
+    // putar sfx pakai clip yang lagi nganggur biar bisa bunyi barengan
     public static synchronized void play(Sfx sfx) {
         List<Clip> pool = pools.get(sfx);
 
@@ -81,7 +78,7 @@ public final class SoundEffects {
             }
         }
 
-        // Semua sedang diputar: ulang clip pertama.
+        // semua clip lagi bunyi, pakai ulang yang pertama
         Clip clip = pool.get(0);
         clip.stop();
         clip.setFramePosition(0);

@@ -11,7 +11,6 @@ import javax.swing.JPanel;
 import javax.swing.JPasswordField;
 import javax.swing.JTextField;
 
-/** Form username + password dengan baris tombol; dipakai Login dan Register. */
 public class CredentialsFormPanel extends BackgroundPanel {
 
     private final JTextField usernameField = new JTextField(15);
@@ -54,7 +53,6 @@ public class CredentialsFormPanel extends BackgroundPanel {
         add(field, gbc);
     }
 
-    /** Mengisi baris tombol di bawah form, urut dari kiri. */
     protected void setButtons(JButton... buttons) {
         buttonRow.removeAll();
         for (JButton button : buttons) {

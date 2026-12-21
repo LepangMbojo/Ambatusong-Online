@@ -12,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Membaca file JSON beatmap menjadi {@link Beatmap}. */
 public final class BeatmapLoader {
 
     private static final Gson GSON = new Gson();
@@ -20,6 +19,7 @@ public final class BeatmapLoader {
     private BeatmapLoader() {
     }
 
+    // baca file json jadi Beatmap, path audio & background dibikin absolut
     public static Beatmap load(String jsonPath) throws IOException {
         File jsonFile = new File(jsonPath);
         BeatmapFile data;
@@ -70,6 +70,7 @@ public final class BeatmapLoader {
         return bgFile.getAbsolutePath();
     }
 
+    // ubah data note dari json jadi TapNote / HoldNote
     private static List<Note> createNotes(List<BeatmapFile.NoteEntry> entries) {
         List<Note> notes = new ArrayList<>(entries.size());
 

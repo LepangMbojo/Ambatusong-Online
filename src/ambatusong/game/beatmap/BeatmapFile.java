@@ -2,7 +2,6 @@ package ambatusong.game.beatmap;
 
 import java.util.List;
 
-/** Struktur JSON beatmap (dibaca oleh Gson; nama field = key JSON). */
 class BeatmapFile {
 
     String title;

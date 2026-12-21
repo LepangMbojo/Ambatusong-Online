@@ -12,13 +12,9 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
-/**
- * Logika satu permainan: jam lagu, penilaian input, skor.
- * Tidak tahu apa-apa tentang tampilan; UI mendengarkan lewat {@link #setOnFinished}.
- */
 public class GameEngine {
 
-    /** Lagu dianggap selesai bila tidak diputar lagi setelah detik ini. */
+    // lagu dianggap selesai kalau udah ga bunyi lewat dari detik ini
     private static final double MIN_PLAY_TIME_BEFORE_FINISH = 2.0;
 
     private final List<Note> notes = new CopyOnWriteArrayList<>();
@@ -34,10 +30,10 @@ public class GameEngine {
     private boolean soundEnabled = true;
     private Consumer<GameEngine> onFinished;
 
-    // ==========================================
-    // SETUP
-    // ==========================================
+    private volatile Judgement lastJudgement;
+    private volatile long lastJudgementAt;
 
+    // load beatmap + lagunya
     public void loadBeatmap(String jsonPath) throws Exception {
         SoundEffects.loadAll();
 
@@ -55,7 +51,6 @@ public class GameEngine {
         notes.addAll(beatmap.notes());
     }
 
-    /** Engine ini memakai jam engine lain dan tidak memutar lagunya sendiri. */
     public void setSharedClock(GameEngine clock) {
         this.sharedClock = clock;
     }
@@ -64,14 +59,9 @@ public class GameEngine {
         this.soundEnabled = enabled;
     }
 
-    /** Dipanggil (dari thread game) ketika lagu selesai. */
     public void setOnFinished(Consumer<GameEngine> listener) {
         this.onFinished = listener;
     }
-
-    // ==========================================
-    // LIFECYCLE
-    // ==========================================
 
     public void start() {
         running = true;
@@ -108,6 +98,7 @@ public class GameEngine {
         }
     }
 
+    // lagu selesai
     private void finish() {
         running = false;
         finished = true;
@@ -126,14 +117,11 @@ public class GameEngine {
         music.close();
     }
 
-    // ==========================================
-    // INPUT
-    // ==========================================
-
-    /**
-     * @param isFirstPress false bila event berasal dari key-repeat
-     */
     public void handlePress(int lane, boolean isFirstPress) {
+        handlePress(lane, isFirstPress, getAudioTime());
+    }
+
+    public void handlePress(int lane, boolean isFirstPress, double at) {
         if (!running) {
             return;
         }
@@ -142,39 +130,39 @@ public class GameEngine {
             playSound(Sfx.HIT_NORMAL);
         }
 
-        double now = getAudioTime();
-        Note closest = findClosestNote(lane, now);
+        Note closest = findClosestNote(lane, at);
 
         if (closest != null
-                && Math.abs(closest.getTime() - now) <= Judgement.MISS.getWindow()) {
+                && Math.abs(closest.getTime() - at) <= Judgement.MISS.getWindow()) {
 
-            Judgement j = closest.press(closest.getTime() - now);
+            Judgement j = closest.press(closest.getTime() - at);
             if (j != null) {
-                scoreManager.add(j);
+                record(j);
             }
 
         } else if (isFirstPress) {
             applyJudgement(Judgement.MISS);
-            System.out.println("Press ignored (out of judgement window).");
         }
     }
 
     public void handleRelease(int lane) {
+        handleRelease(lane, getAudioTime());
+    }
+
+    public void handleRelease(int lane, double at) {
         if (!running) {
             return;
         }
-
-        double now = getAudioTime();
 
         for (Note note : notes) {
             if (note.getLane() != lane || !(note instanceof HoldNote)) {
                 continue;
             }
 
-            Judgement j = note.release(now);
+            Judgement j = note.release(at);
 
             if (j == Judgement.PERFECT) {
-                scoreManager.add(j);
+                record(j);
                 playSound(Sfx.HOLD_FINISH);
             } else if (j != null) {
                 applyJudgement(j);
@@ -199,13 +187,18 @@ public class GameEngine {
         return closest;
     }
 
-    /** Menambah skor; MISS juga memutar suara combo break. */
     private void applyJudgement(Judgement j) {
-        scoreManager.add(j);
+        record(j);
 
         if (j == Judgement.MISS) {
             playSound(Sfx.MISS);
         }
+    }
+
+    private void record(Judgement j) {
+        scoreManager.add(j);
+        lastJudgement = j;
+        lastJudgementAt = System.nanoTime();
     }
 
     private void playSound(Sfx sfx) {
@@ -214,11 +207,6 @@ public class GameEngine {
         }
     }
 
-    // ==========================================
-    // STATE
-    // ==========================================
-
-    /** Waktu permainan dalam detik. */
     public double getAudioTime() {
         if (sharedClock != null) {
             return sharedClock.getAudioTime();
@@ -257,6 +245,36 @@ public class GameEngine {
 
     public int getCombo() {
         return scoreManager.getCombo();
+    }
+
+    public int getMaxCombo() {
+        return scoreManager.getMaxCombo();
+    }
+
+    public PlayStats getStats() {
+        return scoreManager.getStats();
+    }
+
+    public Judgement getLastJudgement() {
+        return lastJudgement;
+    }
+
+    public long getLastJudgementAt() {
+        return lastJudgementAt;
+    }
+
+    public double getDuration() {
+        double length = music.getLength();
+        if (length > 0) {
+            return length;
+        }
+
+        double lastNote = 0;
+        for (Note note : notes) {
+            double end = note instanceof HoldNote hold ? hold.getEndTime() : note.getTime();
+            lastNote = Math.max(lastNote, end);
+        }
+        return lastNote + MIN_PLAY_TIME_BEFORE_FINISH;
     }
 
     public String getBackgroundPath() {

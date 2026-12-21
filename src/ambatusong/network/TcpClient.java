@@ -12,11 +12,6 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/**
- * Koneksi TCP ke server.
- * Pesan push (lihat {@link Protocol#isPush}) dikirim ke listener,
- * pesan lain dianggap balasan untuk {@link #sendAndReceive}.
- */
 public class TcpClient {
 
     private Socket socket;
@@ -32,6 +27,7 @@ public class TcpClient {
     private final CopyOnWriteArrayList<Consumer<String>> listeners =
             new CopyOnWriteArrayList<>();
 
+    // connect ke server terus jalanin thread buat dengerin pesan
     public synchronized boolean connect(String host, int port)
             throws IOException {
 
@@ -99,7 +95,6 @@ public class TcpClient {
         }
     }
 
-    /** Mengirim request lalu menunggu satu baris balasan. */
     public synchronized String sendAndReceive(String message)
             throws IOException {
 
@@ -127,7 +122,6 @@ public class TcpClient {
         }
     }
 
-    /** Mengirim pesan tanpa menunggu balasan. */
     public synchronized void sendMessage(String message) throws IOException {
 
         if (!isConnected() || !listening) {
@@ -168,7 +162,6 @@ public class TcpClient {
             }
 
         } catch (IOException ignored) {
-            // Socket ditutup; tidak ada yang perlu dilakukan.
         } finally {
             socket = null;
             reader = null;

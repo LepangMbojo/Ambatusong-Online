@@ -45,10 +45,6 @@ public class SongSelectPanel extends JPanel implements ScreenLifecycle {
         add(createButtons(), BorderLayout.SOUTH);
     }
 
-    // ==========================================
-    // LAYOUT
-    // ==========================================
-
     private JLabel createTitle() {
         JLabel title = Components.centeredLabel("SELECT SONG", Theme.title(48), Color.CYAN);
         title.setBorder(new EmptyBorder(30, 0, 30, 0));
@@ -63,7 +59,6 @@ public class SongSelectPanel extends JPanel implements ScreenLifecycle {
         songList.setSelectionForeground(Color.BLACK);
         songList.setFixedCellHeight(50);
 
-        // Klik dua kali untuk main.
         songList.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -92,10 +87,6 @@ public class SongSelectPanel extends JPanel implements ScreenLifecycle {
         return bottom;
     }
 
-    // ==========================================
-    // BEHAVIOUR
-    // ==========================================
-
     public void setMultiplayerMode(boolean mode) {
         multiplayerMode = mode;
     }
@@ -105,6 +96,7 @@ public class SongSelectPanel extends JPanel implements ScreenLifecycle {
         refreshBeatmaps();
     }
 
+    // isi ulang daftar lagu dari folder beatmaps
     private void refreshBeatmaps() {
         listModel.clear();
         beatmapFiles.clear();
@@ -118,7 +110,6 @@ public class SongSelectPanel extends JPanel implements ScreenLifecycle {
             songList.setSelectedIndex(0);
         }
 
-        // Fokus ke list agar keyboard langsung bisa dipakai.
         songList.requestFocusInWindow();
     }
 
@@ -131,6 +122,7 @@ public class SongSelectPanel extends JPanel implements ScreenLifecycle {
         }
     }
 
+    // single player langsung main, multiplayer kirim START_GAME ke server
     private void playSelectedSong() {
         int index = songList.getSelectedIndex();
 
@@ -147,7 +139,6 @@ public class SongSelectPanel extends JPanel implements ScreenLifecycle {
             return;
         }
 
-        // Multiplayer: minta server memulai lagu untuk semua pemain.
         multiplayerMode = false;
 
         if (!roomService.sendStartGame(path)) {

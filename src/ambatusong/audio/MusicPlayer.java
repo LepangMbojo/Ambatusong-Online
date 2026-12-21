@@ -6,11 +6,11 @@ import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
 
-/** Pemutar lagu beatmap; posisinya dipakai sebagai jam permainan. */
 public class MusicPlayer {
 
     private Clip clip;
 
+    // load file lagu ke Clip, belum langsung diputar
     public void load(String path) throws Exception {
         File audioFile = new File(path);
 
@@ -36,9 +36,12 @@ public class MusicPlayer {
         }
     }
 
-    /** Posisi lagu dalam detik. */
     public double getPosition() {
         return clip == null ? 0 : clip.getMicrosecondPosition() / 1_000_000.0;
+    }
+
+    public double getLength() {
+        return clip == null ? 0 : clip.getMicrosecondLength() / 1_000_000.0;
     }
 
     public boolean isPlaying() {

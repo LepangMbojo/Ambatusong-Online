@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
-/** Kanal UDP untuk event game real-time. */
 public class UdpClient {
 
     private final DatagramSocket socket;
@@ -31,7 +30,6 @@ public class UdpClient {
         socket.setSoTimeout(AppConfig.UDP_REGISTER_TIMEOUT_MS);
     }
 
-    /** Mendaftarkan token ke server lalu mulai mendengarkan pesan. */
     public boolean register() throws IOException {
         send(Protocol.message(Protocol.UDP_REGISTER, token));
 
@@ -51,14 +49,13 @@ public class UdpClient {
         return false;
     }
 
+    // kirim event game ke server buat diterusin ke lawan
     public void sendGameEvent(String payload) throws IOException {
         if (!running) {
             throw new IOException("UDP belum terdaftar.");
         }
 
-        String message = Protocol.message(Protocol.UDP_GAME, token, payload);
-        System.out.println("[UDP CLIENT] Mengirim: " + message);
-        send(message);
+        send(Protocol.message(Protocol.UDP_GAME, token, payload));
     }
 
     private void send(String message) throws IOException {
@@ -81,7 +78,6 @@ public class UdpClient {
                     socket.receive(packet);
 
                     String message = decode(packet);
-                    System.out.println("[UDP CLIENT] " + message);
 
                     for (Consumer<String> callback : listeners) {
                         callback.accept(message);

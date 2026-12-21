@@ -6,51 +6,52 @@ import ambatusong.network.UdpClient;
 import java.io.IOException;
 import java.util.function.Consumer;
 
-/**
- * Kanal UDP selama menunggu di room lobby.
- * Meneruskan event START (path beatmap) dan bisa mengirim pesan tes.
- */
 public class LobbyChannel {
 
     private final RoomService roomService;
 
     private UdpClient udp;
-    /** Naik setiap close(), agar open() yang masih berjalan tidak memasang kanal lama. */
+    private boolean opening = false;
     private int generation = 0;
 
     public LobbyChannel(RoomService roomService) {
         this.roomService = roomService;
     }
 
-    /**
-     * Membuka kanal. Dipanggil di background thread.
-     *
-     * @param onStartEvent dipanggil (dari thread UDP) dengan path beatmap
-     */
+    // buka UDP selama di lobby buat nerima event START
     public void open(Consumer<String> onStartEvent) throws IOException {
         int myGeneration;
         synchronized (this) {
-            if (isOpen()) {
+            if (isOpen() || opening) {
                 return;
             }
+            opening = true;
             myGeneration = generation;
         }
 
-        UdpClient client = roomService.openUdpChannel(message -> {
-            System.out.println("[MULTIPLAYER EVENT] " + message);
-
-            GameEvent event = GameEvent.parse(message);
-            if (event != null && event.isType(Protocol.EVENT_START)) {
-                onStartEvent.accept(event.payload());
+        UdpClient client;
+        try {
+            client = roomService.openUdpChannel(message -> {
+                GameEvent event = GameEvent.parse(message);
+                if (event != null && event.isType(Protocol.EVENT_START)) {
+                    onStartEvent.accept(event.payload());
+                }
+            });
+        } catch (IOException e) {
+            synchronized (this) {
+                if (generation == myGeneration) {
+                    opening = false;
+                }
             }
-        });
+            throw e;
+        }
 
         synchronized (this) {
             if (generation != myGeneration) {
-                // Lobby sudah ditinggalkan selama proses koneksi.
                 client.disconnect();
                 return;
             }
+            opening = false;
             udp = client;
         }
     }
@@ -74,6 +75,7 @@ public class LobbyChannel {
 
     public synchronized void close() {
         generation++;
+        opening = false;
 
         if (udp != null) {
             udp.disconnect();

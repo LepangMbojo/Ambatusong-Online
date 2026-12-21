@@ -21,7 +21,6 @@ public class ResultPanel extends JPanel {
     private final JLabel comboLabel;
     private final JLabel gradeLabel;
 
-    /** Beatmap terakhir, untuk tombol Retry. */
     private String lastBeatmapPath;
 
     public ResultPanel(Navigator navigator) {
@@ -68,6 +67,7 @@ public class ResultPanel extends JPanel {
         add(buttons, gbc);
     }
 
+    // tampilin skor, combo, sama grade
     public void showResult(int score, int combo, String beatmapPath) {
         lastBeatmapPath = beatmapPath;
 

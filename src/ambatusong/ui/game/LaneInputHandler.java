@@ -4,7 +4,6 @@ import ambatusong.game.GameEngine;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 
-/** Meneruskan tombol keyboard ke GameEngine (single player). */
 public class LaneInputHandler extends KeyAdapter {
 
     private final GameEngine engine;

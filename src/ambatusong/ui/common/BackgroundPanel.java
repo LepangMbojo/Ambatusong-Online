@@ -8,7 +8,6 @@ import java.awt.LayoutManager;
 import javax.swing.ImageIcon;
 import javax.swing.JPanel;
 
-/** Panel dengan gambar latar menu dan lapisan gelap di atasnya. */
 public class BackgroundPanel extends JPanel {
 
     private static Image sharedBackground;
@@ -16,9 +15,6 @@ public class BackgroundPanel extends JPanel {
     private final Image background;
     private final Color overlay;
 
-    /**
-     * @param overlayAlpha 0 (tanpa gelap) sampai 255 (hitam penuh)
-     */
     public BackgroundPanel(LayoutManager layout, int overlayAlpha) {
         super(layout);
         this.background = loadBackground();

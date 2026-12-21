@@ -1,12 +1,12 @@
 package ambatusong.game.note;
 
-/** Note biasa: tekan sekali tepat di garis hit. */
 public class TapNote extends Note {
 
     public TapNote(int lane, double time) {
         super(lane, time);
     }
 
+    // kelewat garis hit kelamaan = MISS
     @Override
     public Judgement checkExpired(double currentTime) {
         if (isActive() && currentTime > time + Judgement.MISS.getWindow()) {
@@ -16,6 +16,7 @@ public class TapNote extends Note {
         return null;
     }
 
+    // diff = waktu note - waktu sekarang, makin kecil makin bagus
     @Override
     public Judgement press(double diff) {
         double abs = Math.abs(diff);
@@ -31,7 +32,7 @@ public class TapNote extends Note {
         }
 
         if (abs <= Judgement.MISS.getWindow()) {
-            // Kena tetapi terlalu jauh: note hilang tanpa skor.
+            // kena tapi kejauhan, note hilang tanpa skor
             hit = true;
         }
 

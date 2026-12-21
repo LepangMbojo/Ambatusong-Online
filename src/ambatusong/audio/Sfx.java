@@ -1,6 +1,5 @@
 package ambatusong.audio;
 
-/** Daftar efek suara dan file-nya di folder sfx. */
 public enum Sfx {
     HIT_NORMAL("soft-hitnormal.wav"),
     HIT_CLAP("soft-hitclap.wav"),

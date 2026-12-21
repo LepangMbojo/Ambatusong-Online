@@ -6,6 +6,7 @@ import ambatusong.model.RoomState;
 import ambatusong.service.LobbyChannel;
 import ambatusong.service.RoomService;
 import ambatusong.ui.Navigator;
+import ambatusong.ui.ScreenLifecycle;
 import ambatusong.ui.common.Async;
 import ambatusong.ui.common.BackgroundPanel;
 import ambatusong.ui.common.Components;
@@ -20,21 +21,24 @@ import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 
 public class RoomLobbyPanel extends BackgroundPanel
-        implements RoomService.RoomEventListener {
+        implements RoomService.RoomEventListener, ScreenLifecycle {
+
+    private static final long DUPLICATE_START_WINDOW_MS = 5000;
 
     private final Navigator navigator;
     private final RoomService roomService;
+    private final LobbyChannel lobbyChannel;
 
     private final JLabel roomCodeLabel;
+    private final JLabel hintLabel;
     private final PlayerCard hostCard;
     private final PlayerCard guestCard;
     private final JButton startBattleButton;
 
     private String roomCode = "";
     private boolean isHost = true;
-    private boolean guestJoined = false;
-
-    private final LobbyChannel lobbyChannel;
+    private RoomState roomState;
+    private long lastBattleStartedAt = 0;
     private Runnable unsubscribeRoomEvents;
 
     public RoomLobbyPanel(Navigator navigator, RoomService roomService) {
@@ -59,8 +63,12 @@ public class RoomLobbyPanel extends BackgroundPanel
         guestCard.panel.setBounds(550, 190, 280, 170);
         add(guestCard.panel);
 
+        hintLabel = Components.centeredLabel("", Theme.plain(15), Color.LIGHT_GRAY);
+        hintLabel.setBounds(0, 385, AppConfig.WINDOW_WIDTH, 30);
+        add(hintLabel);
+
         startBattleButton = Components.menuButton("START BATTLE", () -> {
-            if (isHost && guestJoined) {
+            if (canStartBattle()) {
                 navigator.showMultiplayerSongSelect();
             }
         });
@@ -79,29 +87,35 @@ public class RoomLobbyPanel extends BackgroundPanel
         add(back);
     }
 
-    // ==========================================
-    // SETUP ROOM
-    // ==========================================
-
     public void setupRoom(String code, boolean host) {
         unsubscribe();
+        lobbyChannel.close();
 
         roomCode = code;
         isHost = host;
-        guestJoined = false;
+        roomState = null;
+        lastBattleStartedAt = 0;
 
         roomCodeLabel.setText("ROOM ID: " + roomCode);
         hostCard.reset(RoomState.DEFAULT_HOST_NAME, "HOST");
         guestCard.reset(RoomState.DEFAULT_GUEST_NAME, "GUEST");
-        startBattleButton.setEnabled(false);
+        refreshControls();
 
         unsubscribeRoomEvents = roomService.subscribe(this);
-        connectUdp();
     }
 
+    @Override
+    public void onShow() {
+        if (!roomCode.isEmpty()) {
+            connectUdp();
+        }
+    }
+
+    // keluar room terus balik ke menu multiplayer
     private void leaveRoom() {
         unsubscribe();
-        disconnectUdp();
+        lobbyChannel.close();
+        roomCode = "";
 
         if (!roomService.isConnected()) {
             navigator.showMultiplayerMenu();
@@ -110,10 +124,7 @@ public class RoomLobbyPanel extends BackgroundPanel
 
         Async.run(
                 roomService::leaveRoom,
-                response -> {
-                    System.out.println("[LEAVE ROOM] " + response);
-                    navigator.showMultiplayerMenu();
-                },
+                response -> navigator.showMultiplayerMenu(),
                 e -> {
                     System.out.println("[LEAVE ROOM] " + e.getMessage());
                     navigator.showMultiplayerMenu();
@@ -128,10 +139,6 @@ public class RoomLobbyPanel extends BackgroundPanel
         }
     }
 
-    // ==========================================
-    // ROOM EVENT (dari thread TCP)
-    // ==========================================
-
     @Override
     public void onRoomUpdate(RoomState state) {
         SwingUtilities.invokeLater(() -> applyRoomState(state));
@@ -139,7 +146,8 @@ public class RoomLobbyPanel extends BackgroundPanel
 
     @Override
     public void onStartGame(String beatmapName) {
-        SwingUtilities.invokeLater(() -> startGame(beatmapName));
+        SwingUtilities.invokeLater(() ->
+                launchBattle(BeatmapRepository.resolve(beatmapName)));
     }
 
     @Override
@@ -157,24 +165,57 @@ public class RoomLobbyPanel extends BackgroundPanel
             return;
         }
 
+        roomState = state;
         hostCard.setConnected(state.hostName());
 
-        guestJoined = state.hasGuest();
-
-        if (guestJoined) {
+        if (state.hasGuest()) {
             guestCard.setConnected(state.guestName());
         } else {
             guestCard.reset(RoomState.DEFAULT_GUEST_NAME, "GUEST");
         }
 
-        // Hanya host yang dapat memulai battle.
-        startBattleButton.setEnabled(isHost && state.isReadyToStart());
-
-        System.out.println("[ROOM] Update diterima: " + state);
+        refreshControls();
     }
 
-    private void startGame(String beatmapName) {
-        File beatmap = BeatmapRepository.resolve(beatmapName);
+    private boolean canStartBattle() {
+        return isHost && roomState != null && roomState.isReadyToStart();
+    }
+
+    private void refreshControls() {
+        startBattleButton.setEnabled(canStartBattle());
+
+        boolean guestJoined = roomState != null && roomState.hasGuest();
+
+        if (!guestJoined) {
+            hintLabel.setText("Bagikan Room ID ke temanmu, lalu tunggu dia bergabung.");
+        } else if (isHost) {
+            hintLabel.setText("Lawan sudah siap. Tekan START BATTLE untuk memilih lagu.");
+        } else {
+            hintLabel.setText("Menunggu host memilih lagu...");
+        }
+    }
+
+    private String opponentName() {
+        String name = null;
+        if (roomState != null) {
+            name = isHost ? roomState.guestName() : roomState.hostName();
+        }
+
+        if (name != null) {
+            return name;
+        }
+        return isHost ? RoomState.DEFAULT_GUEST_NAME : RoomState.DEFAULT_HOST_NAME;
+    }
+
+    private void launchBattle(File beatmap) {
+        if (roomCode.isEmpty()) {
+            return;
+        }
+
+        long now = System.currentTimeMillis();
+        if (now - lastBattleStartedAt < DUPLICATE_START_WINDOW_MS) {
+            return;
+        }
 
         if (!beatmap.exists()) {
             JOptionPane.showMessageDialog(
@@ -186,15 +227,14 @@ public class RoomLobbyPanel extends BackgroundPanel
             return;
         }
 
+        lastBattleStartedAt = now;
         System.out.println("[MULTIPLAYER] Memulai beatmap: " + beatmap.getPath());
-        disconnectUdp();
-        navigator.playMultiplayer(beatmap.getPath());
+
+        lobbyChannel.close();
+        navigator.playMultiplayer(beatmap.getPath(), opponentName());
     }
 
-    // ==========================================
-    // UDP LOBBY
-    // ==========================================
-
+    // buka UDP lobby di background
     private void connectUdp() {
         if (lobbyChannel.isOpen()) {
             return;
@@ -205,16 +245,13 @@ public class RoomLobbyPanel extends BackgroundPanel
                     lobbyChannel.open(this::onStartEvent);
                     return null;
                 },
-                ignored -> System.out.println("[UDP] Berhasil terhubung dan terdaftar!"),
+                ignored -> {
+                },
                 e -> JOptionPane.showMessageDialog(
                         this,
                         "Koneksi UDP gagal: " + e.getMessage()
                 )
         );
-    }
-
-    private void disconnectUdp() {
-        lobbyChannel.close();
     }
 
     private void sendTestUdp() {
@@ -231,28 +268,10 @@ public class RoomLobbyPanel extends BackgroundPanel
         }
     }
 
-    /** Event START lewat UDP; dipanggil dari thread UDP. */
     private void onStartEvent(String beatmapPath) {
-        SwingUtilities.invokeLater(() -> {
-            if (!new File(beatmapPath).exists()) {
-                JOptionPane.showMessageDialog(
-                        this,
-                        "Beatmap tidak ditemukan:\n" + beatmapPath
-                );
-                return;
-            }
-
-            System.out.println("[MULTIPLAYER] Host memulai lagu: " + beatmapPath);
-            disconnectUdp();
-            navigator.playMultiplayer(beatmapPath);
-        });
+        SwingUtilities.invokeLater(() -> launchBattle(new File(beatmapPath)));
     }
 
-    // ==========================================
-    // KARTU PEMAIN
-    // ==========================================
-
-    /** Kartu nama + peran + status untuk satu pemain. */
     private static final class PlayerCard {
 
         private static final int WIDTH = 280;

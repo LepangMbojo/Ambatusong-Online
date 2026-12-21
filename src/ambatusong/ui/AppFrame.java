@@ -19,7 +19,6 @@ import java.util.Map;
 import javax.swing.JFrame;
 import javax.swing.JPanel;
 
-/** Jendela utama: menyimpan semua halaman dan mengatur perpindahannya. */
 public class AppFrame extends JFrame implements Navigator {
 
     private enum Screen {
@@ -70,7 +69,7 @@ public class AppFrame extends JFrame implements Navigator {
         cards.add(panel, screen.name());
     }
 
-    /** Pindah halaman dan memanggil hook onHide / onShow. */
+    // pindah halaman sekalian panggil onHide / onShow
     private void show(Screen next) {
         if (current != null && current != next
                 && screens.get(current) instanceof ScreenLifecycle leaving) {
@@ -84,10 +83,6 @@ public class AppFrame extends JFrame implements Navigator {
             entering.onShow();
         }
     }
-
-    // ==========================================
-    // NAVIGATOR
-    // ==========================================
 
     @Override
     public void showLogin() {
@@ -139,9 +134,9 @@ public class AppFrame extends JFrame implements Navigator {
     }
 
     @Override
-    public void playMultiplayer(String beatmapPath) {
+    public void playMultiplayer(String beatmapPath, String opponentName) {
         show(Screen.MULTIPLAYER_GAME);
-        multiplayerGamePanel.startBattle(beatmapPath);
+        multiplayerGamePanel.startBattle(beatmapPath, opponentName);
     }
 
     @Override

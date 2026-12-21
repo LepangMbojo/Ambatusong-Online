@@ -6,7 +6,6 @@ import ambatusong.network.Protocol;
 import ambatusong.network.TcpClient;
 import java.io.IOException;
 
-/** Login / logout. */
 public class AuthService {
 
     private final TcpClient tcp;
@@ -15,7 +14,6 @@ public class AuthService {
         this.tcp = tcp;
     }
 
-    /** @return pesan error untuk ditampilkan, atau null bila input valid. */
     public String validateCredentials(String username, String password) {
         if (username.isEmpty() || password.isEmpty()) {
             return "Username / Password tidak boleh kosong!";
@@ -29,12 +27,7 @@ public class AuthService {
         return null;
     }
 
-    /**
-     * Login ke server dan mengisi {@link Session}. Dipanggil di background thread.
-     *
-     * @return username yang dikembalikan server
-     * @throws ServerRejectedException bila server menolak login
-     */
+    // login ke server, kalau berhasil data user disimpan di Session
     public String login(String username, String password)
             throws IOException, ServerRejectedException {
 

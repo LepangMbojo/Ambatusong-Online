@@ -2,7 +2,6 @@ package ambatusong.ui.game;
 
 import java.awt.event.KeyEvent;
 
-/** Pemetaan tombol keyboard ke lane: S D J K L. */
 public final class LaneKeyBindings {
 
     private static final int[] KEY_CODES = {
@@ -14,7 +13,6 @@ public final class LaneKeyBindings {
     private LaneKeyBindings() {
     }
 
-    /** @return nomor lane, atau -1 bila tombol bukan tombol lane yang aktif. */
     public static int laneFor(int keyCode, int laneCount) {
         int max = Math.min(laneCount, KEY_CODES.length);
 

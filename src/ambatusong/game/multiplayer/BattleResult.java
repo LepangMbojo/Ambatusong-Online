@@ -1,15 +1,47 @@
 package ambatusong.game.multiplayer;
 
-/** Hasil akhir battle multiplayer. */
-public record BattleResult(int myScore, String opponentName, int opponentScore) {
+import ambatusong.game.PlayStats;
 
-    public String verdict() {
-        if (myScore > opponentScore) {
-            return "SKOR KAMU LEBIH TINGGI!";
+public record BattleResult(
+        String playerName,
+        int playerScore,
+        PlayStats playerStats,
+        String opponentName,
+        int opponentScore,
+        boolean opponentScoreFinal,
+        boolean opponentLeft
+) {
+
+    public enum Outcome {
+        WIN, LOSE, DRAW
+    }
+
+    // lawan keluar duluan dihitung kita menang
+    public Outcome outcome() {
+        if (opponentLeft || playerScore > opponentScore) {
+            return Outcome.WIN;
         }
-        if (myScore < opponentScore) {
-            return "SKOR LAWAN LEBIH TINGGI!";
+        if (playerScore < opponentScore) {
+            return Outcome.LOSE;
         }
-        return "SKOR SEMENTARA SAMA!";
+        return Outcome.DRAW;
+    }
+
+    public String headline() {
+        return switch (outcome()) {
+            case WIN -> "KAMU MENANG!";
+            case LOSE -> "KAMU KALAH";
+            case DRAW -> "SERI!";
+        };
+    }
+
+    public String remark() {
+        if (opponentLeft) {
+            return opponentName + " meninggalkan pertandingan.";
+        }
+        if (!opponentScoreFinal) {
+            return "Skor akhir lawan tidak diterima, dipakai skor terakhirnya.";
+        }
+        return "";
     }
 }

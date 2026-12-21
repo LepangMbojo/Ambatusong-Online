@@ -6,13 +6,17 @@ src/ambatusong/audio/SoundEffects.java
 src/ambatusong/config/AppConfig.java
 src/ambatusong/game/GameEngine.java
 src/ambatusong/game/Grade.java
+src/ambatusong/game/PlayStats.java
 src/ambatusong/game/ScoreManager.java
 src/ambatusong/game/beatmap/Beatmap.java
 src/ambatusong/game/beatmap/BeatmapFile.java
 src/ambatusong/game/beatmap/BeatmapLoader.java
 src/ambatusong/game/beatmap/BeatmapRepository.java
+src/ambatusong/game/multiplayer/BattlePhase.java
 src/ambatusong/game/multiplayer/BattleResult.java
 src/ambatusong/game/multiplayer/BattleSession.java
+src/ambatusong/game/multiplayer/LaneActivity.java
+src/ambatusong/game/multiplayer/OpponentStatus.java
 src/ambatusong/game/note/HoldNote.java
 src/ambatusong/game/note/Judgement.java
 src/ambatusong/game/note/Note.java
@@ -35,6 +39,7 @@ src/ambatusong/ui/common/BackgroundPanel.java
 src/ambatusong/ui/common/Components.java
 src/ambatusong/ui/common/CredentialsFormPanel.java
 src/ambatusong/ui/common/Theme.java
+src/ambatusong/ui/game/BattleOverlay.java
 src/ambatusong/ui/game/BattleRenderer.java
 src/ambatusong/ui/game/LaneInputHandler.java
 src/ambatusong/ui/game/LaneKeyBindings.java

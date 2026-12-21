@@ -1,6 +1,5 @@
 package ambatusong.model;
 
-/** Data pengguna yang sedang login. */
 public final class Session {
 
     private static final String GUEST_NAME = "Player1";

@@ -3,7 +3,6 @@ package ambatusong.ui.common;
 import java.awt.Color;
 import java.awt.Font;
 
-/** Warna dan font yang dipakai bersama oleh semua halaman. */
 public final class Theme {
 
     private Theme() {
@@ -18,7 +17,6 @@ public final class Theme {
     public static final Color RED = new Color(200, 50, 50);
     public static final Color LIGHT_RED = new Color(255, 100, 100);
 
-    /** Warna lane 0..4. */
     public static final Color[] LANE_COLORS = {
             Color.RED, Color.CYAN, Color.GREEN, Color.YELLOW, Color.MAGENTA
     };

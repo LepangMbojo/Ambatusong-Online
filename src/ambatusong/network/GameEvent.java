@@ -1,12 +1,9 @@
 package ambatusong.network;
 
-/**
- * Event UDP dari server dengan format:
- * EVENT|&lt;id&gt;|&lt;username&gt;|&lt;type&gt;|&lt;payload&gt;
- */
+// format dari server: EVENT|id|username|type|payload
 public record GameEvent(String username, String type, String payload) {
 
-    /** @return event hasil parsing, atau null bila format tidak sesuai. */
+    // null kalau formatnya salah
     public static GameEvent parse(String message) {
         String[] parts = Protocol.split(message, 5);
 

@@ -1,9 +1,8 @@
 package ambatusong.game.note;
 
-/** Note tahan: tekan di awal lalu lepas di dekat akhir note. */
 public class HoldNote extends Note {
 
-    /** Toleransi melepas tombol sebelum note berakhir (detik). */
+    // boleh lepas sedikit lebih awal dari ujung note (detik)
     private static final double RELEASE_TOLERANCE = 0.2;
 
     private final double length;
@@ -26,6 +25,7 @@ public class HoldNote extends Note {
         return holding;
     }
 
+    // MISS kalau ga pernah ditekan sampai lewat window
     @Override
     public Judgement checkExpired(double currentTime) {
         if (!holding && isActive()
@@ -36,6 +36,7 @@ public class HoldNote extends Note {
         return null;
     }
 
+    // mulai nahan kalau masih dalam window
     @Override
     public Judgement press(double diff) {
         if (Math.abs(diff) <= Judgement.MISS.getWindow()) {
@@ -44,6 +45,7 @@ public class HoldNote extends Note {
         return null;
     }
 
+    // lepas dekat ujung note = PERFECT, kecepetan = MISS
     @Override
     public Judgement release(double currentTime) {
         if (!holding) {

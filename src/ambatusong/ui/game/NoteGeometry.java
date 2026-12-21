@@ -3,20 +3,10 @@ package ambatusong.ui.game;
 import ambatusong.game.note.HoldNote;
 import ambatusong.game.note.Note;
 
-/**
- * Posisi vertikal note di layar. Note bergerak dari atas menuju garis hit
- * dengan kecepatan {@code speed} piksel per detik.
- *
- * @param headY      posisi kepala note
- * @param tailY      ujung atas ekor (hold note); sama dengan headY untuk tap note
- * @param tailLength panjang ekor dalam piksel (0 untuk tap note)
- */
 public record NoteGeometry(int headY, int tailY, int tailLength) {
 
-    /** Detik setelah garis hit di mana tap note masih digambar. */
     private static final double VISIBLE_AFTER_HIT = 1.0;
 
-    /** @return true bila note perlu digambar pada waktu ini. */
     public static boolean isVisible(Note note, double currentTime, double approachTime) {
         if (!note.isActive()) {
             return false;
@@ -38,7 +28,6 @@ public record NoteGeometry(int headY, int tailY, int tailLength) {
         }
 
         if (hold.isHolding()) {
-            // Saat ditahan, kepala tetap di garis hit dan ekor memendek.
             double remaining = hold.getEndTime() - currentTime;
             int tailLength = Math.max(0, (int) (remaining * speed));
             return new NoteGeometry(hitY, hitY - tailLength, tailLength);

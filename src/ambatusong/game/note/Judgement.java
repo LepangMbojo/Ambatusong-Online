@@ -1,7 +1,7 @@
 package ambatusong.game.note;
 
-/** Penilaian ketepatan menekan note (window dalam detik). */
 public enum Judgement {
+    // skor, window dalam detik
     PERFECT(300, 0.05),
     GOOD(100, 0.12),
     MISS(0, 0.5);

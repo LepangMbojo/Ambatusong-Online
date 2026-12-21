@@ -6,7 +6,6 @@ import ambatusong.service.RoomService;
 import ambatusong.ui.AppFrame;
 import javax.swing.SwingUtilities;
 
-/** Titik awal aplikasi: merakit layanan dan jendela utama. */
 public final class App {
 
     private App() {
