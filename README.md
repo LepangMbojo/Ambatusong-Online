@@ -40,11 +40,53 @@ Rhythm Game "Ambatusong" adalah sebuah game ritme (rhythm game) 2D yang dikemban
 
 - Score = Base Score × Multiplier
 
-ini run
-javac -d bin -cp "lib/*" src/*.java
+## Compile & Run
 
-ini compile
+Compile (daftar file ada di `sources.txt`):
+```
+javac -encoding UTF-8 -d bin -cp "lib/*" @sources.txt
+```
+
+Run:
+```
 java -cp "bin;lib/*" Main
+```
+
+Alamat server bisa diganti tanpa compile ulang:
+```
+java -Dambatusong.host=127.0.0.1 -cp "bin;lib/*" Main
+```
+
+Jika menambah file `.java` baru, perbarui `sources.txt` (Git Bash):
+```
+(cd src && find . -name '*.java' | sed 's|^\./|src/|' | sort) > sources.txt
+```
+
+## Struktur Kode
+
+```
+src/
+├── Main.java                      launcher → ambatusong.App
+└── ambatusong/
+    ├── App.java                   merakit service + jendela utama
+    ├── config/   AppConfig        host/port server, path resource, ukuran window
+    ├── model/    Session, RoomState
+    ├── network/  TcpClient, UdpClient, Protocol, GameEvent   (transport + format pesan)
+    ├── service/  AuthService, RoomService, LobbyChannel      (aturan login & room)
+    ├── audio/    MusicPlayer, SoundEffects, Sfx
+    ├── game/     GameEngine, ScoreManager, Grade              (logika game, tanpa UI)
+    │   ├── note/        Note, TapNote, HoldNote, Judgement
+    │   ├── beatmap/     BeatmapLoader, BeatmapRepository, Beatmap
+    │   └── multiplayer/ BattleSession, BattleResult
+    └── ui/
+        ├── AppFrame, Navigator, ScreenLifecycle               (navigasi halaman)
+        ├── common/  Theme, Components, BackgroundPanel, Async, CredentialsFormPanel
+        ├── screen/  Login, Register, Menu, MultiplayerMenu, RoomLobby, SongSelect, Result
+        └── game/    SinglePlayerGamePanel, MultiplayerGamePanel, renderer, input
+```
+
+Aturan dependensi: `ui` → `service`/`game` → `network`/`model`. Kelas di `game`,
+`service`, dan `network` tidak mengimpor Swing, dan panel tidak memanggil socket langsung.
 =======
 # Ambatusong-Online
 >>>>>>> 88350bcccf33881c0be6f06c2940e809427e71ca
